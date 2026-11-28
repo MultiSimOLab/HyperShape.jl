@@ -128,19 +128,6 @@ function _dirichlet_values(U::MultiFieldFESpace)
   any(v -> v === nothing, vs) ? nothing : reduce(vcat, vs; init = Float64[])
 end
 
-# The assembled load vector ℓ of a StaticLinearModel with one linear form, when the model exposes it (HyperFEM keeps
-# it in its caches; `nothing` for any other model or layout): the check of SelfAdjoint() compares J(u) with ℓᵀu. Read
-# only, valid after a forward solve that assembled it and before an adjoint solve with SymmetricState() overwrites it.
-function load_vector(model)
-  model isa HyperFEM.StaticLinearModel || return nothing
-  hasfield(typeof(model), :lf) && getfield(model, :lf) isa Function || return nothing
-  hasfield(typeof(model), :caches) || return nothing
-  c = getfield(model, :caches)
-  hasfield(typeof(c), :b) || return nothing
-  b = getfield(c, :b)
-  b isa AbstractVector{<:Real} ? b : nothing
-end
-
 # the trial space of the model (if it exposes one) must have zero Dirichlet values
 function _check_homogeneous_trial(model, who)
   v = dirichlet_values(model)

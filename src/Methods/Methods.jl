@@ -34,6 +34,7 @@ using ..Functionals: AbstractFunctional, Functional, Constraint, functional_valu
                      is_design_only, is_linear, physical_fields, responses, _reference
 using ..PostProcess: OptPostProcessor, _post_start!, _post_due, _post_call!, _post_close!, _SetupDriver
 using Gridap.Geometry: get_background_model
+using HyperFEM: get_state
 import ..Checks: check_consistency
 using ..Checks: _VERDICTS
 

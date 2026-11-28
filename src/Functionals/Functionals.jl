@@ -8,11 +8,10 @@ module Functionals
 
 using Gridap
 using Gridap.FESpaces
-using LinearAlgebra: dot
 using Printf: @sprintf
 using HyperFEM: HyperFEM, get_state, get_spaces
 using ..Operators: StateOperator, apply!, state_version, dirichlet_values, SelfAdjoint, has_adjoint, reset_adjoint!,
-                   is_seeded, add_seed!, add_self_seed!, solve_adjoint!, adjoint_sensitivity, OptContext, load_vector
+                   is_seeded, add_seed!, add_self_seed!, solve_adjoint!, adjoint_sensitivity, OptContext
 import ..Operators: invalidate!
 using ..Operators: get_model as HyperShape_get_model
 using ..Variables: PhysicalFields, DesignFields, Identity, update_fields!, design_gradient!, get_designfields,
@@ -62,8 +61,7 @@ With a state (first form), `S` a [`StateOperator`](@ref) built with an
   test function `w` of the adjoint), [`LinearInState`](@ref)`()` when `J` is linear in `u` (a mean displacement, a
   temperature at a probe: then `dJdu` is `J` itself with `w` in place of `u`), or
   [`SelfAdjoint`](@ref HyperShape.Operators.SelfAdjoint)`()` when it is the load of a linear and symmetric state (the
-  compliance): then `p = u` and no adjoint is solved. At the first derivative in `solve!`, `J(u)` is compared with
-  `ℓᵀu`, the load vector of the state (when its model exposes it): a difference above 0.1 % is an error.
+  compliance): then `p = u` and no adjoint is solved.
 - `dJdθ`: the partial derivative with respect to the physical fields, `(u, θ) -> (δ -> ∫(… * δ)dΩ)`, or a named tuple
   of such forms (`(ρ = δ -> …, E = δ -> …)`) when θ has several fields; `nothing` (default) when `J` does not read θ
   directly.
@@ -105,7 +103,7 @@ struct Functional{FJ,FD,FU,S,T<:PhysicalFields,P<:Tuple} <: AbstractFunctional
   cache::Vector{Float64}        # [version of θ, version of S, version of the parameters, raw value] of the last evaluation
   linear::Bool                  # design-only and affine in z (declared; checked when used as a constraint)
   parameters::P
-  checked::Vector{Bool}         # checks done once: [scale = :initial not at rounding level, SelfAdjoint() is the load]
+  checked::Base.RefValue{Bool}  # scale = :initial checked not to be at the level of rounding (once per run, see solve!)
 end
 
 function _parameters(ps)
@@ -184,7 +182,7 @@ function Functional(J, S::StateOperator; dJdu = _Unused(), dJdθ = nothing, scal
       "Functional: dJdu = SelfAdjoint() needs a linear state (a StaticLinearModel): p = u is not the adjoint of a nonlinear problem"))
     _check_homogeneous(S)
   end
-  Functional(J, dJdθ, dJdu, S, θ, mode, Ref(value), [-1.0, -1.0, -1.0, NaN], false, _parameters(parameters), [false, false])
+  Functional(J, dJdθ, dJdu, S, θ, mode, Ref(value), [-1.0, -1.0, -1.0, NaN], false, _parameters(parameters), Ref(false))
 end
 
 function Functional(J, θ::PhysicalFields; dJdθ = _Unused(), scale = _Unused(), linear::Bool = false, parameters = (),
@@ -192,7 +190,7 @@ function Functional(J, θ::PhysicalFields; dJdθ = _Unused(), scale = _Unused(),
   derivative isa _Unused || throw(ArgumentError("Functional: `derivative` is now `dJdθ = θ -> (δ -> ∫(…)dΩ)`"))
   dJdθ isa _Unused && throw(ArgumentError("Functional: dJdθ is mandatory for a design-only functional: dJdθ = θ -> (δ -> ∫(…)dΩ)"))
   mode, value = _scale(scale)
-  Functional(J, dJdθ, nothing, nothing, θ, mode, Ref(value), [-1.0, -1.0, -1.0, NaN], linear, _parameters(parameters), [false, false])
+  Functional(J, dJdθ, nothing, nothing, θ, mode, Ref(value), [-1.0, -1.0, -1.0, NaN], linear, _parameters(parameters), Ref(false))
 end
 
 """
@@ -331,7 +329,6 @@ function _seed!(θ, F::Functional, w, ctx)
   u = get_state(S)
   if F.dJdu isa SelfAdjoint
     _check_homogeneous(S)
-    F.checked[2] || _check_self_adjoint!(F, ctx)
     add_self_seed!(S, w)
   else
     add_seed!(S, F.dJdu(u), w, (_key(F), :dJdu))
@@ -343,39 +340,22 @@ end
 # the checks of the first derivative run in the optimisation, not in check_consistency (it reports, it does not throw)
 _checking(ctx) = !(ctx isa OptContext) || ctx.phase === :check
 
-# SelfAdjoint() declares ∂J/∂u = ℓ, so J(u) = ℓᵀu for the compliance: compared once, with the load vector of the model
-# (when it exposes it and no adjoint solve has overwritten it since the forward solve)
-function _check_self_adjoint!(F::Functional, ctx)
-  _checking(ctx) && return nothing
-  F.checked[2] = true
-  S = F.S
-  b = load_vector(HyperShape_get_model(S))
-  u = get_free_dof_values(get_state(S))
-  (b === nothing || length(b) != length(u) || S.adjoint.rhs_used == S.version) && return nothing
-  J, l = _raw_value(F, ctx), dot(b, u)
-  (isfinite(J) && isfinite(l)) || return nothing
-  abs(J - l) <= 1e-3 * max(abs(J), abs(l)) + floatmin() && return nothing
-  throw(ArgumentError("Functional: dJdu = SelfAdjoint() declares J(u) = ℓ(u), the load of the state (the compliance), " *
-                      "but at the first state J(u) = " * @sprintf("%.6e", J) * " and ℓ(u) = " * @sprintf("%.6e", l) *
-                      ": this J is not the load of the state. Give dJdu as a form, u -> (w -> ∫(…)dΩ), or " *
-                      "LinearInState() for a J linear in u"))
-end
-
 # scale = :initial fixed at a first value at the level of rounding: Σ|∂F/∂zᵢ|(ubᵢ − lbᵢ), the change of the scaled
-# value across the bounds, is then enormous. Checked once, at the first derivative (`factor`: 1/weight in a sweep).
+# value across the bounds, is then enormous. Checked at the first derivative of each run (`factor`: 1/weight in a
+# sweep); marked as done only when it passes, so a second solve! after the error raises it again.
 function _check_initial_scale!(F::Functional, gz, factor, ctx)
   _checking(ctx) && return nothing
-  F.checked[1] = true
-  F.scale_mode === :initial || return nothing
+  F.scale_mode === :initial || (F.checked[] = true; return nothing)
   lb, ub = get_bounds(get_optvariables(get_designfields(F.θ)))
-  length(gz) == length(lb) || return nothing
+  length(gz) == length(lb) || (F.checked[] = true; return nothing)
   ref = abs(factor) * sum(Broadcast.instantiate(Broadcast.broadcasted((g, l, u) -> abs(g) * (u - l), gz, lb, ub)))
-  isfinite(ref) || (F.checked[1] = false; return nothing)      # a failed state: checked at the next derivative
+  isfinite(ref) || return nothing                              # a failed state: checked at the next derivative
   ref > 1e8 && throw(ArgumentError(
     "Functional: scale = :initial took the first value, " * @sprintf("%.3e", F.scale[]) * ", and it is at the level " *
     "of rounding: moving z across its bounds changes the functional by about " * @sprintf("%.3e", ref * F.scale[]) *
     " (the functional is about zero at the starting design). Give the scale explicitly: the typical size of the " *
     "functional"))
+  F.checked[] = true
   nothing
 end
 
@@ -411,7 +391,7 @@ function functional_gradient!(gz, F::Functional, ctx)
   _pull_back!(θ, F, ctx)
   finish_sink!(gz, θ, ctx)
   gz ./= F.scale[]
-  F.checked[1] || _check_initial_scale!(F, gz, 1.0, ctx)
+  F.checked[] || _check_initial_scale!(F, gz, 1.0, ctx)
   gz
 end
 
@@ -461,12 +441,12 @@ function _sweep!(gz, θ, Fs, w, ctx)
 end
 
 # the check of scale = :initial in a sweep: only when one functional has a weight (gz is then its derivative × w)
-_unchecked_scales(Fs) = any(F -> F isa Functional && F.scale_mode === :initial && !F.checked[1], Fs)
+_unchecked_scales(Fs) = any(F -> F isa Functional && F.scale_mode === :initial && !F.checked[], Fs)
 function _check_scales!(Fs, w, gz, ctx)
   count(!iszero, w) == 1 || return nothing
   i = findfirst(!iszero, w)
   F = Fs[i]
-  F isa Functional && !F.checked[1] && _check_initial_scale!(F, gz, 1 / w[i], ctx)
+  F isa Functional && !F.checked[] && _check_initial_scale!(F, gz, 1 / w[i], ctx)
   nothing
 end
 

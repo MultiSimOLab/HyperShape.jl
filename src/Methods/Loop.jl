@@ -626,10 +626,9 @@ exception: a run resumed from such a state starts the optimiser again from `init
 `handled` (for each constraint, `:native` or `:lagrangian`), `lagrangian` (`nothing`, or the multipliers, penalties,
 penalty references and number of updates of the augmented Lagrangian, by name), `linear_offsets` (the offset `V`
 of each linear constraint, kept so that a resumed run uses the same bits), `discretization` (the name of the
-discretisation of the run), `events` (its rebuilds so far), `windows` (of the stopping criteria) and `fingerprint`
-(a description of the problem by name, as text: method, bounds of the blocks, scales and bounds of the functionals,
-continuation, projections; a resume compares it with the problem it is given and reports each difference). A rebuild
-of the problem during `solve!` goes through this state, as a resume does. Nothing in it is tied to the mesh except
+discretisation of the run) and `events` (its rebuilds so far). A rebuild of the problem during `solve!` goes through
+this state, as a resume does. A checkpoint also keeps a description of the problem (a fingerprint, see `solve!`),
+which a resume compares with the problem it is given. Nothing in it is tied to the mesh except
 the vectors of the design (`z` and those of `memory`).
 """
 struct OptState
@@ -651,19 +650,14 @@ struct OptState
   discretization::String
   events::Int
   windows::NamedTuple     # the windows of the stopping criteria: phase, material (vectors) and streak
-  fingerprint::Dict{String,String}   # the problem described by name (compared at a resume; empty: not recorded)
 end
 
 const _NO_WINDOWS = (phase = Float64[], material = Float64[], streak = 0)
-# the forms without the windows of the stopping criteria (a resumed run then fills them again) or the fingerprint
+# the form without the windows of the stopping criteria (a resumed run then fills them again)
 OptState(iteration, stage, stage_iterations, z, blocks, frozen_cells, continuation, scales, history, method, optimizer,
          memory, handled, lagrangian, linear_offsets, discretization, events) =
   OptState(iteration, stage, stage_iterations, z, blocks, frozen_cells, continuation, scales, history, method, optimizer,
            memory, handled, lagrangian, linear_offsets, discretization, events, _NO_WINDOWS)
-OptState(iteration, stage, stage_iterations, z, blocks, frozen_cells, continuation, scales, history, method, optimizer,
-         memory, handled, lagrangian, linear_offsets, discretization, events, windows::NamedTuple) =
-  OptState(iteration, stage, stage_iterations, z, blocks, frozen_cells, continuation, scales, history, method, optimizer,
-           memory, handled, lagrangian, linear_offsets, discretization, events, windows, Dict{String,String}())
 
 Base.show(io::IO, s::OptState) =
   print(io, "OptState(iteration ", s.iteration, ", stage ", s.stage, ", ", length(s.z), " variables, ", s.method, ")")
@@ -688,8 +682,7 @@ function _capture(problem, method, opt, opt_state, zk, hist, run, cont_names, or
               penalty_reference = Dict{Symbol,Float64}(n => al.vref[i] for (i, n) in enumerate(names)),
               updates = al.updates),
            Dict{Symbol,Float64}(n => fo.V[i] for (i, n) in enumerate(names) if fo.a[i] !== nothing),
-           run.kind, run.events, (phase = copy(run.phase), material = copy(run.material), streak = run.streak),
-           copy(run.fingerprint))
+           run.kind, run.events, (phase = copy(run.phase), material = copy(run.material), streak = run.streak))
 end
 _gather_vec(x) = copyto!(Vector{Float64}(undef, length(x)), x)
 
@@ -751,7 +744,8 @@ function _write_checkpoint(c::Checkpoint, st::OptState)
   meta["stop_windows"] = Dict{String,Any}("phase" => [isnan(x) ? -1.0 : x for x in st.windows.phase],
                                           "material" => [isnan(x) ? -1.0 : x for x in st.windows.material],
                                           "streak" => st.windows.streak)
-  isempty(st.fingerprint) || (meta["fingerprint"] = Dict{String,Any}(k => v for (k, v) in st.fingerprint))
+  fp = _fingerprint_of(st)
+  isempty(fp) || (meta["fingerprint"] = Dict{String,Any}(k => v for (k, v) in fp))
   _atomic_write(io -> TOML.print(io, meta), joinpath(c.filepath, "checkpoint.toml"))
   for f in readdir(c.filepath)
     (occursin(r"^(z|memory)_\d+\.bin$", f) || occursin(r"^history_\d+\.csv$", f)) && f ∉ (zfile, hfile, mfile) &&
@@ -766,6 +760,7 @@ const _OFFSET_RTOL = 1e-9    # saved and recomputed offsets of a linear constrai
 # the state of the run into problem.state[] and, with a checkpoint, to its files
 function _save_state!(checkpoint, problem, method, opt, opt_state, zk, hist, run, cont_names, oracle)
   st = _capture(problem, method, opt, opt_state, zk, hist, run, cont_names, oracle)
+  _FINGERPRINTS[st.history] = copy(run.fingerprint)
   problem.state[] = st
   checkpoint === nothing || _write_checkpoint(checkpoint, st)
   st
@@ -822,9 +817,10 @@ function load_checkpoint(filepath::AbstractString)
            _by_name(get(meta, "linear_offsets", Dict())),
            String(get(get(meta, "discretization", Dict()), "kind", "FixedMesh")),
            Int(get(get(meta, "discretization", Dict()), "events", 0)),
-           _read_windows(get(meta, "stop_windows", nothing)),
-           Dict{String,String}(String(k) => String(x) for (k, x) in get(meta, "fingerprint", Dict())))
+           _read_windows(get(meta, "stop_windows", nothing)))
   v == 3 && (_UNRECORDED[st.history] = nothing)
+  haskey(meta, "fingerprint") &&
+    (_FINGERPRINTS[st.history] = Dict{String,String}(String(k) => String(x) for (k, x) in meta["fingerprint"]))
   st
 end
 
@@ -832,6 +828,11 @@ end
 # them says so; nothing is stored in the state (a weak reference: the entry goes with the history)
 const _UNRECORDED = WeakKeyDict{OptHistory,Nothing}()
 _unrecorded(st::OptState) = haskey(_UNRECORDED, st.history)
+
+# the fingerprint of the problem of a state (see solve!), kept beside it by its history, as _UNRECORDED: OptState
+# keeps its fields; a checkpoint writes it and load_checkpoint reads it (empty: a state without one, or an older file)
+const _FINGERPRINTS = WeakKeyDict{OptHistory,Dict{String,String}}()
+_fingerprint_of(st::OptState) = get(_FINGERPRINTS, st.history, Dict{String,String}())
 
 _by_name(d) = Dict{Symbol,Float64}(Symbol(k) => Float64(v) for (k, v) in d)
 _read_windows(::Nothing) = _NO_WINDOWS
@@ -1023,18 +1024,24 @@ keeps the objective of the problem. Per iteration, the constraints of the augmen
 and, with their states, one adjoint solve per state in the same reverse sweep as the objective.
 
 **Checks.** The derivatives written by the user are checked only by [`check_consistency`](@ref), when the user calls
-it; the banner says whether every functional of the problem was checked and passed (`derivatives:`). Errors before the first step: a
-continued `Parameter` (with values that change) that nothing declares; at the first derivative, an objective whose
-derivative is identically zero (a `DensityMethod`; `ReactionDiffusion` takes it as diffusion alone), a `scale = :initial` taken at a value at the level of rounding, a `SelfAdjoint()` functional that is not the
-load of its state, a `SymmetricState()` whose matrix is not symmetric (see `Volume` and `OC` for theirs). The closing
-line is ⚠, not ✓, with the reasons, when the result is suspicious: the objective ended above its first value (from a
-feasible start; with a continuation, the first value of the last stage), it is exactly zero or did not change over the
+it; the banner says whether every functional of the problem had its gradient checked and passed (`derivatives:`).
+Errors before the first step: a continued `Parameter` (with values that change) that nothing declares; at the first
+derivative of each run, an objective whose derivative is identically zero (a `DensityMethod`; `ReactionDiffusion`
+takes it as diffusion alone), a `scale = :initial` taken at a value at the level of rounding, a `SymmetricState()`
+whose matrix is not symmetric (see `Volume` and `OC` for theirs). They are checked again by every `solve!` (a resumed
+or repeated run too). The closing line is ⚠, not ✓, with the reasons, when the result is suspicious: the objective
+ended above its first value (from a feasible start; with a continuation, the first value of the last stage), it is
+exactly zero (not with `ReactionDiffusion`, where a zero sensitivity is diffusion alone) or did not change over the
 last window while the design did, every design variable is at one bound, or `OC` dropped more than 5 % of the
-derivative at its first step; `status` and `reason` are unchanged. A continuation that `maxiter` cuts before its last
-stage is announced in the banner and at the end. A second `solve!` on the same problem (without `resume`) says what it
-inherits from the previous run (the design, scales fixed by `:initial`, continued values left at the last stage). A
-resumed run compares the problem with the fingerprint of the checkpoint (see [`OptState`](@ref)) and the objective at
-the restored design with the last row of its history, and reports each difference.
+derivative at its first step; `status` and `reason` are unchanged and nothing is added to the result, so with
+`verbose = 0` these reasons are not shown: in a batch, compare `result.objective` with `result.history.objective[1]`
+and look for `get_values(result.z)` at a bound. A continuation that `maxiter` cuts before its last stage is announced
+in the banner and at the end. A second `solve!` on the same problem (without `resume`) says what it inherits from the
+previous run (the design, scales fixed by `:initial`, continued values left at the last stage). A checkpoint keeps a
+fingerprint of the problem (the method and the parameters of its step and of its augmented Lagrangian, the metric, the
+bounds of the blocks, the bounds, `Vmax` and scales of the functionals, the continuation, the projections): a resumed
+run reports each difference, a changed offset of a linear constraint, and an objective at the restored design that
+differs from the last row of its history.
 """
 function solve!(problem::Optimization, method::AbstractMethod; maxiter = nothing, on_failure = _DefaultFailure(),
                 stop = _DefaultStop(), continuation = nothing, checkpoint = nothing, post = nothing, monitors = (;),
@@ -1086,7 +1093,8 @@ function solve!(problem::Optimization, method::AbstractMethod; maxiter = nothing
     n in taken && throw(ArgumentError("solve!: $n is the name of a column of the table or a continued parameter; " *
                                       "choose another name for the monitor"))
   end
-  schedule === nothing || _check_continued(problem, method, schedule)
+  schedule === nothing || _check_continued(problem, method, schedule, monitors)
+  _reset_checks!(problem)                      # the checks of the first derivative and adjoint, once per run
   check_problem(method, problem)
   start_design!(method, problem)               # before any evaluation and any scale :initial
   native = _native_split(problem, opt, augmented_lagrangian(method))
@@ -1108,7 +1116,7 @@ function solve!(problem::Optimization, method::AbstractMethod; maxiter = nothing
                    resume === nothing ? 0 : resume.events, string(nameof(typeof(discretization))), false, 0.0, nothing,
                    resume === nothing ? Float64[] : copy(resume.windows.phase),
                    resume === nothing ? Float64[] : copy(resume.windows.material), resume === nothing ? 0 : resume.windows.streak,
-                   defaults.stop, String[], _fingerprint(problem, method, schedule))
+                   defaults.stop, String[], _fingerprint(problem, method, schedule), true)
 
   # an optimiser whose parameters the schedule continues gets them back at the end (the stages change them)
   restore_opt = _restorer(opt)
@@ -1271,6 +1279,7 @@ function _segment!(problem, method, opt, resume, isfirst, run, hist, ctx, cont_b
     if !isempty(native)                        # the method lowers it (ReactionDiffusion)
       constraint_info(fo, native[1])
       g = constraint(fo, native[1], zk)
+      run.start_feasible = !(g > 0)
       g > 0 && _print_event(pr, "· the starting design violates the constraint $(cnames[native[1]]) by $(@sprintf("%.3g", g)) " *
                                 "(scaled); it is not made feasible: $(method_label(method)) brings it down", :yellow)
     end
@@ -1369,10 +1378,11 @@ function _segment!(problem, method, opt, resume, isfirst, run, hist, ctx, cont_b
   end
 
   f_final = _sync!(oracle)                     # fields and forward state at the final design
-  why = _suspicions(problem, opt, state, hist, run, zk, oracle, stop, schedule, pr)
+  why = _suspicions(problem, method, opt, state, hist, run, zk, oracle, stop, schedule, pr)
+  hint = !all(startswith("OC "), why) && _verdict(problem) !== true      # a real pass of check_consistency: no advice
   _print_end(pr, status, reason, run.k, f_final, _last_monitors(hist, monitors); suspicious = !isempty(why))
   isempty(why) || _print_event(pr, "⚠ suspicious result: " * join(why, "; ") *
-                                   (all(startswith("OC "), why) ? "" : " · check the derivatives: check_consistency(problem)"),
+                                   (hint ? " · check the derivatives: check_consistency(problem)" : ""),
                                :yellow)
   if status === :maxiter && schedule !== nothing && run.stage < schedule.nstages
     _print_event(pr, "⚠ maxiter cut the continuation in stage $(run.stage) of $(schedule.nstages) (" *
@@ -1702,7 +1712,8 @@ mutable struct _LoopState
   streak::Int             # accepted iterations in a row with the constraints met (in this stage)
   default_stop::Bool      # the stop is the default one (stop_allowed of the optimiser applies)
   setup::Vector{String}   # the setup events of the optimiser at the last segment (a rebuild prints only new ones)
-  fingerprint::Dict{String,String}   # the problem described by name, at the start of the call (see OptState)
+  fingerprint::Dict{String,String}   # the problem described by name, at the start of the call (see _FINGERPRINTS)
+  start_feasible::Bool    # the starting design of the call met the native constraint (as given, or once scaled)
 end
 
 function _fail(msg, problem, method, opt, state, oracle, zk, hist, run, cont_names, checkpoint, pr, ops, post)
@@ -1712,8 +1723,8 @@ function _fail(msg, problem, method, opt, state, oracle, zk, hist, run, cont_nam
     e isa InterruptException && rethrow()
     false
   end
-  synced || (msg *= all(is_converged, ops[1]) ? " (the objective is not finite at the last accepted design either)" :
-                                                 " (the forward state could not be solved again at the last accepted design)")
+  synced || (msg *= _states_status(ops[1]) === :ok ? " (the objective is not finite at the last accepted design either)" :
+                                                       " (the forward state could not be solved again at the last accepted design)")
   _print_failure(pr, msg, run.k)
   _print_summary(pr, _totals(ops, opt, state) .- run.cstart .+ run.acc, run.k - run.k0, run.events)
   _save_state!(checkpoint, problem, method, opt, nothing, zk, hist, run, cont_names, oracle)
@@ -1763,17 +1774,16 @@ function _iterate!(problem, method, opt, oracle, state, zk, zprev, hist, run, ct
         if !isfinite(info.f)
           jumped && _undo_jump!(schedule, run, ctx, cont_buf, opt, state, oracle)
           where = k == 1 ? " (first iteration)" : jumped ? " (right after a continuation jump)" : ""
-          # the states converged: the functional itself returned NaN or Inf (a log of a negative value, a division)
-          fail(all(is_converged, fwd) ?
-               "the objective is not finite at the current design although its forward state converged: a functional " *
-               "returned NaN or Inf" * where :
-               "the forward problem does not converge at the current design" * where)
+          fail(_nonfinite_text(fwd, "the objective is not finite at the current design", where))
         elseif isfinite(info.f_new)
           stalled = true
           break
         else
           jumped && _undo_jump!(schedule, run, ctx, cont_buf, opt, state, oracle)
-          fail("the optimiser found no step at which the forward problem converges")
+          fail(_states_status(fwd) === :ok ?
+               "the optimiser found no step: a functional (the objective or a constraint) is not finite at the designs " *
+               "it tried although the forward states converged" :
+               "the optimiser found no step at which the forward problem converges")
         end
       end
       f_acc = objective(oracle, zk)
@@ -1898,24 +1908,26 @@ end
 _g4(x) = isfinite(x) ? string(round(x; sigdigits = 4)) : string(x)
 
 # A continued Parameter must be read through a declared dependency (`depends` of an operator, `parameters` of a
-# PointwiseMap or of a Functional) or by the method itself (ReactionDiffusion(; τ = p)): otherwise nothing notices its
+# PointwiseMap or of a Functional), by the method itself (ReactionDiffusion(; τ = p)), by a monitor or by a solve
+# function of the user that captures it (it then reads it itself): otherwise nothing notices its
 # change and the states, fields or values stay those of the previous stage (values that do not change are accepted:
 # a schedule used only for its stages)
-function _check_continued(problem, method, schedule)
+function _check_continued(problem, method, schedule, monitors = (;))
   for (n, o, v) in zip(schedule.names, schedule.objects, schedule.values)
     (o isa Parameter && !allequal(v)) || continue        # constant values (a schedule of stages only) change nothing
-    (_declared_in(problem, o) || _reads(method, o, 4)) && continue
-    throw(ArgumentError("solve!: the Parameter continued as $n is not a dependency of any operator, map or functional " *
-                        "of the problem, nor a parameter of the method: nothing would notice its change. Declare it where " *
-                        "it is read: depends of the StateOperator (or LinearOperator, AdjointProblem), parameters of the " *
-                        "PointwiseMap or of the Functional"))
+    (_declared_in(problem, o, values(monitors)) || _reads(method, o, 4)) && continue
+    throw(ArgumentError("solve!: the Parameter continued as $n is not a dependency of any operator, map, functional or " *
+                        "monitor of the problem, nor a parameter of the method or captured by a solve function: nothing " *
+                        "would notice its change. Declare it where it is read: StateOperator(model, (θ, $n)) (or depends " *
+                        "of a LinearOperator or an AdjointProblem) when a weak form reads it, PointwiseMap(f, df; " *
+                        "parameters = ($n,)) for a map, Functional(…; parameters = ($n,)) for a functional"))
   end
   nothing
 end
 
-function _declared_in(problem, p)
+function _declared_in(problem, p, extra = ())
   seen = Any[]
-  stack = Any[problem.objective, (c.F for c in problem.constraints)...]
+  stack = Any[problem.objective, (c.F for c in problem.constraints)..., extra...]
   while !isempty(stack)
     o = pop!(stack)
     o === p && return true
@@ -1927,14 +1939,18 @@ function _declared_in(problem, p)
       o.S === nothing || push!(stack, o.S)
     elseif o isa StateOperator
       append!(stack, o.depends)
+      _reads(o.solve, p, 2) && return true                  # a solve function of the user that captures it
       o.adjoint === nothing || o.adjoint.op isa LinearOperator && push!(stack, o.adjoint.op)
     elseif o isa LinearOperator
       append!(stack, o.depends)
+      _reads(o.solve, p, 2) && return true
     elseif o isa PhysicalFields
       for ch in getfield(o, :chains), st in ch
         st isa PointwiseStage && append!(stack, st.map.parameters)
         st isa FilterStage && push!(stack, st.op)
       end
+    elseif !(o isa Parameter)
+      _reads(o, p, 3) && return true                        # a monitor of the user (or another object) that holds it
     end
   end
   false
@@ -1956,14 +1972,18 @@ end
 # values of a continuation and of the projections it continues depend on the stage, so only the schedule is kept.
 function _fingerprint(problem, method, schedule)
   fp = Dict{String,String}()
-  fp["method"] = method_label(method)
+  fp["method"] = method_label(method) * " " * _describe(stepper(method), 2)
+  fp["augmented Lagrangian"] = _describe(augmented_lagrangian(method), 2)
+  ml = metric_label(method)
+  ml === nothing || (fp["metric"] = ml)
   for (n, b) in zip(problem.z.names, problem.z.blocks)
     fp["bounds of $n"] = "($(_g4(b.lb)), $(_g4(b.ub)))"
   end
   sc(F) = !(F isa Functional) ? "" : F.scale_mode === :initial ? "scale :initial" : "scale $(_g4(get_scale(F)))"
   fp["objective"] = sc(problem.objective)
   for (n, c) in pairs(problem.constraints)
-    fp["constraint $n"] = "in [$(_g4(c.lo)), $(_g4(c.hi))], " * (is_linear(c.F) ? "linear" : "nonlinear") * ", " * sc(c.F)
+    fp["constraint $n"] = "in [$(_g4(c.lo)), $(_g4(c.hi))], " * (is_linear(c.F) ? "linear" : "nonlinear") *
+                          (is_volume(c.F) ? ", Vmax $(_g4(c.F.J.vmax))" : "") * ", " * sc(c.F)
   end
   if schedule !== nothing
     for (n, v) in zip(schedule.names, schedule.values)
@@ -1976,16 +1996,38 @@ function _fingerprint(problem, method, schedule)
   fp
 end
 
+# the parameters of an object (a step, an augmented Lagrangian) as text: numbers, symbols, Parameters and small
+# objects of numbers, `depth` levels down; functions, references, arrays and the rest by their type alone
+function _describe(x, depth)
+  x === nothing && return "nothing"
+  x isa Bool && return string(x)
+  x isa Real && return _g4(Float64(x))
+  x isa Symbol && return repr(x)
+  x isa AbstractString && return repr(x)
+  x isa Parameter && return "Parameter($(_g4(x[])))"
+  x isa Tuple && return "(" * join((_describe(y, depth - 1) for y in x), ", ") * ")"
+  (x isa Union{Function,Base.RefValue,AbstractArray,AbstractDict,Module} || depth <= 0 || !isstructtype(typeof(x))) &&
+    return string(nameof(typeof(x)))
+  parts = String[]
+  for f in fieldnames(typeof(x))
+    isdefined(x, f) || continue
+    v = getfield(x, f)
+    v isa Union{Function,Base.RefValue,AbstractArray,AbstractDict} && continue
+    push!(parts, "$f = $(_describe(v, depth - 1))")
+  end
+  string(nameof(typeof(x))) * "(" * join(parts, ", ") * ")"
+end
+
 # A run resumed from a checkpoint (or problem.state[]): each difference of the fingerprint, and the objective at the
 # restored design against the last row of the history (the forward solve of the first iteration, done now: the step
 # takes it from the value cache; not when the run resumes with a continuation jump, whose first design is solved at
 # the next stage)
 function _check_resumed(pr, st, run, oracle, hist, schedule)
-  old, new = st.fingerprint, run.fingerprint
+  old, new = _fingerprint_of(st), run.fingerprint
   if !isempty(old)
     for k in sort!(collect(union(keys(old), keys(new))))
       a, b = get(old, k, "—"), get(new, k, "—")
-      a == b || _print_event(pr, "· changed since the checkpoint: $k: $a → $b", :yellow)
+      a == b || _print_event(pr, "· changed since the checkpoint (its $k): $a → $b", :yellow)
     end
   end
   hist.n == 0 && return nothing
@@ -2042,15 +2084,16 @@ end
 
 # Reasons to distrust a finished run (cost: one pass over z and the history). Each is a short text; the closing line
 # is ⚠ when there is one.
-function _suspicions(problem, opt, state, hist, run, zk, oracle, stop, schedule, pr)
+function _suspicions(problem, method, opt, state, hist, run, zk, oracle, stop, schedule, pr)
   out = String[]
   n = hist.n
   n == 0 && return out
   f = hist.objective
-  # the objective ended above its first value (from a feasible first design; with a continuation, the first value of
-  # the last stage: the objective changes with the stage)
+  # the objective ended above its first value (from a feasible starting design, and the first row feasible too; with a
+  # continuation, the first value of the last stage: the objective changes with the stage)
   i0 = schedule === nothing ? 1 : run.stage_start + 1
   if i0 <= n && isfinite(f[i0]) && isfinite(f[n]) && f[n] - f[i0] > 1e-3 * abs(f[i0]) &&
+     (i0 > 1 || run === nothing || run.start_feasible) &&
      all(j -> hist.violation_values[j, i0] <= pr.tols[j], eachindex(pr.tols))
     push!(out, "the objective ended above its first value" * (i0 == 1 ? "" : " in the last stage") * " (" *
                @sprintf("%.3e", f[n]) * " against " * @sprintf("%.3e", f[i0]) * ")")
@@ -2060,7 +2103,8 @@ function _suspicions(problem, opt, state, hist, run, zk, oracle, stop, schedule,
   if w >= 2
     win = view(f, n-w+1:n)
     if all(iszero, win)
-      push!(out, "the objective is exactly zero over the last $w iterations (does it read the state? a load on a tag " *
+      # ReactionDiffusion takes a zero sensitivity as diffusion (or the well) alone: an objective zero on purpose
+      needs_gradient(method) && push!(out, "the objective is exactly zero over the last $w iterations (does it read the state? a load on a tag " *
                  "without faces?)")
     elseif all(==(win[1]), win) && any(c -> !(c == 0), view(hist.change, n-w+2:n)) && _differentiable(problem)
       push!(out, "the objective did not change over the last $w iterations while the design did")
@@ -2085,3 +2129,30 @@ end
 _differentiable(problem) =
   all(F -> (θ = physical_fields(F); !(θ isa PhysicalFields) || is_differentiable(θ)),
       (problem.objective, (c.F for c in problem.constraints)...))
+
+# The forward states after a non-finite objective: :ok (converged with finite values: the functional itself returned
+# NaN or Inf), :nonfinite (converged, as a linear state always is, but with values that are not finite: a linear solve
+# that failed) or :failed (a state did not converge)
+function _states_status(fwd)
+  all(is_converged, fwd) || return :failed
+  all(S -> _finite_state(S), fwd) ? :ok : :nonfinite
+end
+_finite_state(S) = (v = try get_free_dof_values(get_state(S)) catch; nothing end; v === nothing || all(isfinite, v))
+function _nonfinite_text(fwd, what, where)
+  st = _states_status(fwd)
+  st === :ok ? what * " although its forward state converged: a functional returned NaN or Inf" * where :
+  st === :nonfinite ? what * ": the forward state has values that are not finite (a linear solve failed?)" * where :
+                      "the forward problem does not converge at the current design" * where
+end
+
+# the checks done once per run (scale = :initial at rounding level, the symmetry of SymmetricState()) start again:
+# a resumed run and a second solve! check again
+function _reset_checks!(problem)
+  for F in (problem.objective, (c.F for c in problem.constraints)...)
+    F isa Functional && (F.checked[] = false)
+    for S in responses(F)
+      S isa StateOperator && S.adjoint !== nothing && (S.adjoint.symmetry_checked = false)
+    end
+  end
+  nothing
+end

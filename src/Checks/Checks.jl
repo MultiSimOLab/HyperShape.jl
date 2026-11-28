@@ -118,8 +118,9 @@ Cost: each forward state is solved at most `steps + 4` times and each adjoint at
 by several functionals are solved once per design); each filter is solved once per step for checks 1 and 2, twice
 for check 3, and again whenever a gradient is pulled back. Use small meshes for nonlinear problems.
 
-The verdict is kept with each functional: the banner of the next `solve!` says whether every functional of the
-problem was checked and passed (`derivatives:` line). On return, z holds its initial values and the fields and states are brought back to it (one more solve of each
+The verdict is kept with each functional whose gradient was tested (not one through `Step()`): the banner of the next
+`solve!` says whether every functional of the problem was checked and passed (`derivatives:` line); it is kept with
+the `Functional` object, so a check on another problem (a coarse mesh) does not count. On return, z holds its initial values and the fields and states are brought back to it (one more solve of each
 state). The scales of the functionals are the ones they had; a `scale = :initial` not yet fixed stays unfixed (its
 functional is checked unscaled), fixed scales are used as they are. If a dependency check fails, the operators may
 hold matrices assembled during the check: fix the `depends` and build them again. Errors thrown by the user's forms
@@ -196,7 +197,11 @@ function check_consistency(Fs::NamedTuple; ctx = OptContext(:check), direction =
     completed && _bring_back!(ops, θs, ctx)
   end
   rep = ConsistencyReport(results; notes)
-  foreach(F -> (_VERDICTS[F.scale] = rep.passed), values(Fs))
+  # a verdict only for a functional whose gradient was tested (not through Step(), not 'not applicable')
+  for (n, F) in pairs(Fs)
+    tested = any(r -> r.label == "gradient of $n" && r.applicable, rep.results)
+    tested ? (_VERDICTS[F.scale] = rep.passed) : delete!(_VERDICTS, F.scale)
+  end
   rep
 end
 
