@@ -320,6 +320,22 @@ function is_differentiable_field(θ::PhysicalFields, name::Symbol)
 end
 is_differentiable(θ::PhysicalFields) = all(n -> is_differentiable_field(θ, n), getfield(θ, :names))
 
+# The interval of values that the physical field `name` can take, from the bounds of its design field through the
+# maps of its chain, and the bounds of the design field; the interval is `nothing` when a map is not known
+# (PointwiseMap, a map of the user)
+function field_range(θ::PhysicalFields, name::Symbol)
+  j = findfirst(==(name), getfield(θ, :names))
+  j === nothing && throw(ArgumentError("PhysicalFields: no physical field named $name"))
+  i = getfield(θ, :sources)[j]
+  b = get_optvariables(getfield(θ, :x)).blocks[i]
+  r = (b.lb, b.ub)
+  for s in getfield(θ, :chains)[j]
+    r = stage_range(s, r)
+    r === nothing && break
+  end
+  r, (b.lb, b.ub), getfield(getfield(θ, :x), :names)[i]
+end
+
 # whether a chain of θ has an Ersatz stage (the messages of check_consistency)
 has_ersatz(θ::PhysicalFields) = any(c -> any(s -> s isa ErsatzStage, c), getfield(θ, :chains))
 

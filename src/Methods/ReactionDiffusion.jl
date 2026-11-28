@@ -1632,6 +1632,8 @@ struct ReactionDiffusion{S<:RDStep,L<:AugmentedLagrangian} <: AbstractMethod
   sensitivity::Union{Nothing,Symbol}   # the deprecated keyword sensitivity, if given (checked against the deduced one)
 end
 
+needs_gradient(::ReactionDiffusion) = false   # a zero sensitivity is diffusion alone (C = 0)
+
 # the keywords of the deprecated presets, as the warning writes them
 const _RD_PRESET_TEXT = Dict{Symbol,String}(
   :kim2020 => "Δt = 0.1, normalize = L2Norm(), mass = :consistent, volume = nothing, lagrangian = " *

@@ -96,7 +96,7 @@ _metric_name(m) = string(nameof(typeof(m)))
 _metric_name(m::NamedTuple) = join(("$k: $(_metric_name(v))" for (k, v) in pairs(m)), ", ")
 
 function _print_banner(p::_Printer, problem, method, maxiter, stop, on_failure, defaults, schedule, resume,
-                       native = 1:length(problem.constraints), discretization = FixedMesh())
+                       native = 1:length(problem.constraints), discretization = FixedMesh(); derivatives = nothing)
   p.level >= 1 || return
   opt = stepper(method)
   z = problem.z
@@ -130,6 +130,10 @@ function _print_banner(p::_Printer, problem, method, maxiter, stop, on_failure, 
   for (line, color) in banner_lines(method, problem)
     _styled(p, "  " * line * "\n", color)
   end
+  # the derivatives written by the user are checked only when the user asks (decision of Jesús, 2026-11-28)
+  derivatives === nothing ? println(p.io, "  derivatives: not checked (check them with check_consistency(problem))") :
+  derivatives ? println(p.io, "  derivatives: check_consistency passed") :
+                _styled(p, "  derivatives: check_consistency did not pass\n", :yellow)
   _print_columns(p, schedule)
 end
 
@@ -214,11 +218,11 @@ const _STOP_TEXT = Dict(:change_tol => "change of z below the tolerance",
                         :objective_range => "relative range of the objective below the tolerance over the window",
                         :custom => "criterion of the user met")
 
-function _print_end(p::_Printer, status, reason, k, f, monitors = NamedTuple())
+function _print_end(p::_Printer, status, reason, k, f, monitors = NamedTuple(); suspicious = false)
   p.level >= 1 || return
   p.level >= 2 && (p.header = false; _rule(p))
   if status === :converged
-    _styled(p, "  ✓ ", :green; bold = true)
+    suspicious ? _styled(p, "  ⚠ ", :yellow; bold = true) : _styled(p, "  ✓ ", :green; bold = true)
     print(p.io, "converged: ", get(_STOP_TEXT, reason, string(reason)), " after $k iterations, objective ",
           @sprintf("%.6e", f))
   elseif status === :maxiter

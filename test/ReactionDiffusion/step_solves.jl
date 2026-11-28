@@ -137,8 +137,9 @@ const _V3_EVENT = "checkpoint of format version 3: the step solves of its iterat
     st = load_checkpoint(dir)
     @test st.history.step_solves == r.history.step_solves == ones(Int, 4)
     @test !RDM._unrecorded(st) && !RDM._unrecorded(r.problem.state[])
-    # OptState keeps the fields of before (nothing about the format of the checkpoint)
-    @test fieldcount(OptState) == 18 && !hasfield(OptState, :format)
+    # OptState keeps the fields of before (nothing about the format of the checkpoint), and the fingerprint of the
+    # problem (api-robust)
+    @test fieldcount(OptState) == 19 && !hasfield(OptState, :format) && hasfield(OptState, :fingerprint)
     # a checkpoint.toml of version 3 beside a history with the column step_solves: an error
     t = joinpath(dir, "checkpoint.toml")
     write(t, replace(read(t, String), "hypershape_checkpoint = 4" => "hypershape_checkpoint = 3"))

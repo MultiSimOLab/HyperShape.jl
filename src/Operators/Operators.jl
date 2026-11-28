@@ -20,6 +20,8 @@ using Gridap.FESpaces: get_dirichlet_dof_values
 using Gridap.MultiField: MultiFieldFESpace
 using Gridap.Algebra: residual!
 using HyperFEMKernels: KernelOperator, update
+using LinearAlgebra: dot, norm
+using Printf: @sprintf
 
 export LinearOperator, StateOperator, AdjointProblem, SymmetricState, SelfAdjoint, get_adjoint, is_converged, OptContext, Parameter
 

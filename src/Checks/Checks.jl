@@ -36,20 +36,25 @@ CheckResult(label, passed, message) = CheckResult(label, passed, message, true)
 """
     ConsistencyReport
 
-Result of [`check_consistency`](@ref): `results`, a vector of [`CheckResult`](@ref), and `passed`, true when all of
-them passed (those not applicable do not count). Displayed as a table.
+Result of [`check_consistency`](@ref): `results`, a vector of [`CheckResult`](@ref), `passed`, true when all of
+them passed (those not applicable do not count), and `notes` (how the check was done when it departs from the
+default, for example at a probe design). Displayed as a table.
 """
 struct ConsistencyReport
   results::Vector{CheckResult}
   passed::Bool
+  notes::Vector{String}
 end
-ConsistencyReport(results::Vector{CheckResult}) = ConsistencyReport(results, all(r -> r.passed || !r.applicable, results))
+ConsistencyReport(results::Vector{CheckResult}, passed::Bool) = ConsistencyReport(results, passed, String[])
+ConsistencyReport(results::Vector{CheckResult}; notes = String[]) =
+  ConsistencyReport(results, all(r -> r.passed || !r.applicable, results), notes)
 
 function Base.show(io::IO, ::MIME"text/plain", r::ConsistencyReport)
   n = count(x -> x.passed && x.applicable, r.results)
   m = count(x -> x.applicable, r.results)
   na = length(r.results) - m
   println(io, "Consistency check: $n of $m passed", na > 0 ? " ($na not applicable)" : "")
+  foreach(t -> println(io, "  note: ", t), r.notes)
   w = maximum(x -> length(x.label), r.results; init = 0)
   for x in r.results
     println(io, "  ", !x.applicable ? "–" : x.passed ? "✓" : "✗", " ", rpad(x.label, w), "  ", x.message)
@@ -99,7 +104,9 @@ another direction or design. It fails as *inconclusive* when only the largest st
 Keyword arguments:
 - `ctx`: passed to the solve functions (default `OptContext(:check)`).
 - `direction`: direction δ in z (default: random, scaled by the width of the bounds, zero within 1e-3 of the width
-  from a bound).
+  from a bound). When every value of z is at a bound (the solid start of a level set) and no direction is given, the
+  checks are done at a probe design inside the bounds, `lb + (ub − lb)(0.5 + 0.25 sin(1.7 i))` (a level set then
+  crosses zero, so cells are cut), and the report says so in a note; z is restored afterwards as usual.
 - `h0`: first step (default: 90 % of the largest step that keeps z + hδ inside the bounds, at most `1e-2`).
 - `steps = 5`: number of steps of each Taylor test (h halved each time).
 - `seed = 1`: seed of the random directions and vectors.
@@ -111,7 +118,8 @@ Cost: each forward state is solved at most `steps + 4` times and each adjoint at
 by several functionals are solved once per design); each filter is solved once per step for checks 1 and 2, twice
 for check 3, and again whenever a gradient is pulled back. Use small meshes for nonlinear problems.
 
-On return, z holds its initial values and the fields and states are brought back to it (one more solve of each
+The verdict is kept with each functional: the banner of the next `solve!` says whether every functional of the
+problem was checked and passed (`derivatives:` line). On return, z holds its initial values and the fields and states are brought back to it (one more solve of each
 state). The scales of the functionals are the ones they had; a `scale = :initial` not yet fixed stays unfixed (its
 functional is checked unscaled), fixed scales are used as they are. If a dependency check fails, the operators may
 hold matrices assembled during the check: fix the `depends` and build them again. Errors thrown by the user's forms
@@ -132,9 +140,25 @@ function check_consistency(Fs::NamedTuple; ctx = OptContext(:check), direction =
   all(t -> t isa Pair && t.first isa StateOperator && t.second isa Tuple && length(t.second) == 2, tans) ||
     throw(ArgumentError("check_consistency: tangents must be pairs S => (res, jac) with S a StateOperator"))
   rng = Xoshiro(seed)
+  zorig = copy(get_values(z))
+  notes = String[]
+  # every value at a bound (the solid start of a level set): no default direction; the check moves to a probe design
+  if direction === nothing && _at_bounds(z)
+    probe = _probe_design(z)
+    if probe !== nothing
+      set_values!(z, probe)
+      push!(notes, "checked at a probe design inside the bounds, lb + (ub − lb)(0.5 + 0.25 sin(1.7 i)): every value " *
+                   "of z is at a bound (no direction there); z is restored")
+    end
+  end
   z0 = copy(get_values(z))
-  d = _direction(z, direction, rng)
-  h = _first_step(z, d, h0)
+  d, h = try
+    dd = _direction(z, direction, rng)
+    dd, _first_step(z, dd, h0)
+  catch
+    get_values(z) == zorig || set_values!(z, zorig)
+    rethrow()
+  end
   hs = [h / 2^(k - 1) for k in 1:steps]
   scales = [F.scale[] for F in values(Fs)]
   ops, θs = _reachable(values(Fs))
@@ -165,13 +189,33 @@ function check_consistency(Fs::NamedTuple; ctx = OptContext(:check), direction =
     append!(results, _check_dependencies(Fs, ops, θs, z, z0, d, first(hs), ctx, rtol))
     completed = true
   finally
-    get_values(z) == z0 || set_values!(z, z0)
+    get_values(z) == zorig || set_values!(z, zorig)
     for (F, s) in zip(values(Fs), scales)
       F.scale[] = s
     end
     completed && _bring_back!(ops, θs, ctx)
   end
-  ConsistencyReport(results)
+  rep = ConsistencyReport(results; notes)
+  foreach(F -> (_VERDICTS[F.scale] = rep.passed), values(Fs))
+  rep
+end
+
+# the verdict of the last check of each functional (by its scale, a mutable object of its own), for the banner of
+# solve!: the derivatives are checked only when the user asks (decision of Jesús, 2026-11-28)
+const _VERDICTS = WeakKeyDict{Base.RefValue{Float64},Bool}()
+
+# every value of z within 1e-3 of the width from a bound (the rule of the default direction)
+function _at_bounds(z)
+  lb, ub = get_bounds(z)
+  v = get_values(z)
+  all(i -> (w = _width(lb[i], ub[i], v[i]); v[i] - lb[i] < 1e-3 * w || ub[i] - v[i] < 1e-3 * w), eachindex(v))
+end
+
+# an interior, oscillating design (the probes of the linearity check of a constraint); nothing with infinite bounds
+function _probe_design(z)
+  lb, ub = get_bounds(z)
+  (all(isfinite, lb) && all(isfinite, ub)) || return nothing
+  [lb[i] + (ub[i] - lb[i]) * (0.5 + 0.25 * sin(1.7i)) for i in eachindex(lb)]
 end
 
 _optvariables(F::Functional) = get_optvariables(get_designfields(F.θ))

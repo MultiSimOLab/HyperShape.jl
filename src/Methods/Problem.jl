@@ -107,6 +107,14 @@ name (`objective` and the names of the constraints).
 check_consistency(p::Optimization; kwargs...) =
   check_consistency(NamedTuple{(:objective, keys(p.constraints)...)}((p.objective, (c.F for c in p.constraints)...)); kwargs...)
 
+# what the banner of solve! says about the derivatives: nothing (not every functional of the problem was checked),
+# true (the last check_consistency of each passed) or false (one did not pass)
+function _verdict(p::Optimization)
+  vs = [get(_VERDICTS, F.scale, nothing) for F in (p.objective, (c.F for c in p.constraints)...) if F isa Functional]
+  any(isequal(false), vs) && return false
+  (!isempty(vs) && all(isequal(true), vs)) ? true : nothing
+end
+
 # names of the contract and the near misses that are taken for them
 const _DESIGN_NAMES = (:z, :x)
 const _PHYSICS_NAMES = (:objective, :constraints, :monitors, :output)
@@ -308,6 +316,10 @@ first step (default `true`; `ReactionDiffusion`: `false`, its step lowers the vo
 """
 feasible_start(::AbstractMethod) = true
 
+# whether a derivative of the objective identically zero at the start is an error (it is for a density method: the
+# optimiser cannot move; ReactionDiffusion takes it as diffusion, or the well, alone)
+needs_gradient(::AbstractMethod) = true
+
 """
     DensityMethod(optimizer; metric = default_metric(optimizer), lagrangian = AugmentedLagrangian())
 
@@ -452,6 +464,7 @@ mutable struct FunctionalOracle{J,C<:Tuple,Z,M,V<:AbstractVector{Float64},FS<:Tu
   snap_dF::V
   snap_f::Float64
   snap_valid::Bool
+  checked::Bool                 # the first derivative of the objective was checked (not identically zero)
 end
 
 function FunctionalOracle(problem::Optimization, metric)
@@ -465,7 +478,7 @@ function FunctionalOracle(problem::Optimization, metric)
   FunctionalOracle(problem.objective, cons, Fs, zeros(length(Fs)), Union{Nothing,ConstraintInfo}[nothing for _ in cons], z,
                    problem.ctx, copy(v), copyto!(similar(v), lb), copyto!(similar(v), ub),
                    Union{Nothing,typeof(v)}[nothing for _ in cons], zeros(length(cons)), m,
-                   zero(v), zero(v), NaN, false)
+                   zero(v), zero(v), NaN, false, false)
 end
 
 _invalidate_snapshot!(o::FunctionalOracle) = (o.snap_valid = false; o)
@@ -515,6 +528,7 @@ function gradient!(dF, o::FunctionalOracle, v)
   functional_gradient!(dF, o.J, o.ctx)
   all(isfinite, dF) ||
     throw(OptimizationFailure("the gradient of the objective is not finite (did the adjoint solve give a finite solution?)"))
+  o.checked || _check_first_gradient!(o, dF)
   copyto!(o.snap_z, v)
   copyto!(o.snap_dF, dF)
   o.snap_f = functional_value(o.J, o.ctx)       # cached: same design
@@ -591,7 +605,20 @@ function weighted_gradient!(dL, o::FunctionalOracle, w0, w, v)
     o.a[i] === nothing || iszero(w[i]) || (dL .+= w[i] .* o.a[i])
   end
   all(isfinite, dL) || throw(OptimizationFailure("the gradient of the Lagrangian is not finite"))
+  o.checked || iszero(w0) || _check_first_gradient!(o, dL)
   dL
+end
+
+# The first derivative of the objective computed by the oracle (once per run, O(n)): identically zero means that the
+# objective does not depend on z, and no optimiser can do anything with it
+function _check_first_gradient!(o::FunctionalOracle, dF)
+  o.checked = true
+  all(iszero, dF) || return nothing
+  f = functional_value(o.J, o.ctx)
+  throw(ArgumentError("solve!: the derivative of the objective is zero at the starting design (objective " *
+                      @sprintf("%.6e", f) * "): it does not depend on z. Is the load on a boundary tag without faces? " *
+                      "Does the functional read the state, or the design through θ? check_consistency(problem) shows " *
+                      "the derivatives"))
 end
 
 inner(o::FunctionalOracle{J,C,Z,Nothing}, x, y) where {J,C<:Tuple,Z} = dot(x, y)
