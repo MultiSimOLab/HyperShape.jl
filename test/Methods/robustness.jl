@@ -1,66 +1,7 @@
 # Robustness of the API: errors on setups that cannot work, a ⚠ closing line on suspicious runs, the derivatives line
 # of the banner, resume and repeated solve!, check_consistency at a design on its bounds. The cases are those of the
 # audit of the API (half MBB 30 × 10, SIMP p = 3, a Helmholtz filter), switched on one by one.
-using Gridap, HyperFEM, HyperShape, Test
-using HyperShape.Methods: FunctionalOracle, OptHistory, _record!, _suspicions
-
-function _rb_build(; nx = 30, ny = 10, sens_sign = 1.0, load = Ref(1.0), frac = 0.5, rmin = 0.04nx, bounds = (0.0, 1.0),
-                   init = 0.5, proj = nothing, objective = :compliance, affine = false, loadw = 1.0, scale = :initial,
-                   nonsym = 0.0, vscale = nothing, e2 = VectorValue(0.0, -1.0), prm = nothing, prm_where = :depends)
-  model  = CartesianDiscreteModel((0, nx, 0, ny), (nx, ny))
-  labels = get_face_labeling(model)
-  add_tag_from_vertex_filter!(labels, "sym", model, x -> x[1] ≈ 0)
-  add_tag_from_vertex_filter!(labels, "roller", model, x -> x[1] ≈ nx && x[2] ≈ 0)
-  add_tag_from_vertex_filter!(labels, "load", model, x -> x[2] ≈ ny && x[1] <= loadw)
-  add_tag_from_vertex_filter!(labels, "other", model, x -> x[2] ≈ ny && x[1] >= nx - 2)
-  Ω = Triangulation(model)
-  dΩ = Measure(Ω, 2)
-  dΓ = Measure(BoundaryTriangulation(model; tags = "load"), 2)
-  dΓ2 = Measure(BoundaryTriangulation(model; tags = "other"), 2)
-  bc = BoundaryConditions(BoundaryCondition("sym", VectorValue(0.0, 0.0); mask = (true, false)),
-                          BoundaryCondition("roller", VectorValue(0.0, 0.0); mask = (false, true)))
-  V  = TestFESpace(Ω, ReferenceFE(lagrangian, VectorValue{2,Float64}, 1), bc; conformity = :H1)
-  U  = TrialFESpace(V, bc, 1.0)
-  Vρ = TestFESpace(model, ReferenceFE(lagrangian, Float64, 0); conformity = :L2)
-  flt = HelmholtzFilter(dΩ; rmin, ls = LUSolver())
-  map = affine ? PointwiseMap(x -> (x + 1) / 2, x -> 0.5) ∘ flt : proj === nothing ? flt : proj ∘ flt
-  prm !== nothing && prm_where === :map && (map = PointwiseMap(x -> x, x -> 1.0; parameters = (prm,)) ∘ map)
-  z, x, θ = single_field_design(:ρ, Vρ; bounds, init, map)
-  ν, Emin = 0.3, 1e-9
-  λ, μ = ν / (1 - ν^2), 1 / (2(1 + ν))
-  σ(ε) = λ * tr(ε) * one(ε) + 2μ * ε
-  E(ρ)  = Emin + ρ^3 * (1 - Emin)
-  dE(ρ) = sens_sign * 3ρ^2 * (1 - Emin)
-  t(x) = VectorValue(0.0, -load[])
-  a(u, v) = ∫((E ∘ θ.ρ) * (ε(v) ⊙ (σ ∘ ε(u))) + (nonsym * (E ∘ θ.ρ)) * ((v ⋅ e2) * (∇ ⋅ u)))dΩ
-  l(v) = ∫(t ⋅ v)dΓ
-  adjp = prm !== nothing && prm_where === :depends ? (θ, prm) : θ
-  slv = prm !== nothing && prm_where === :solve ? ((m, ctx) -> (prm[]; HyperFEM.solve!(m; Assembly = true))) :
-        HyperShape.Operators.default_solve(StateOperator, StaticLinearModel(l, a, U, V, bc; ls = LUSolver()))
-  S = StateOperator(StaticLinearModel(l, a, U, V, bc; ls = LUSolver(), backend = :compiled); depends = adjp, solve = slv,
-        adjoint = AdjointProblem(SymmetricState();
-                                 sensitivity = (u, p) -> (δ -> ∫((dE ∘ θ.ρ) * ((ε(p) ⊙ (σ ∘ ε(u))) + nonsym * ((p ⋅ e2) * (∇ ⋅ u))) * δ)dΩ)))
-  C = if objective === :compliance
-    Functional((u, θ) -> ∫(t ⋅ u)dΓ, S; dJdu = SelfAdjoint(), scale)
-  elseif objective === :wrong_selfadjoint      # J is not the load of the state, declared SelfAdjoint()
-    Functional((u, θ) -> ∫(e2 ⋅ u)dΓ2, S; dJdu = SelfAdjoint(), scale = 1.0)
-  elseif objective === :other                  # the same J, declared correctly
-    Functional((u, θ) -> ∫(e2 ⋅ u)dΓ2, S; dJdu = LinearInState(), scale = 1.0)
-  elseif objective === :weighted               # the compliance plus a term of the design: ∂J/∂u is still the load
-    Functional((u, θ) -> ∫(t ⋅ u)dΓ + ∫(5.0 * θ.ρ)dΩ, S; dJdu = SelfAdjoint(), dJdθ = (u, θ) -> (δ -> ∫(5.0 * δ)dΩ), scale = :initial)
-  elseif objective === :nan
-    Functional((u, θ) -> NaN * sum(∫(t ⋅ u)dΓ), S; dJdu = SelfAdjoint(), scale = 1.0)
-  end
-  Vol = Volume(θ, dΩ; max_fraction = frac, scale = vscale)
-  (; model, Ω, dΩ, z, x, θ, S, C, Vol, load)
-end
-_rb_problem(p) = Optimization(objective = p.C, constraints = (volume = p.Vol,))
-_rb_simpl() = DensityMethod(SiMPL(); metric = LumpedMass())
-function _rb_out(f)
-  io = IOBuffer()
-  r = f(io)
-  r, String(take!(io))
-end
+# The problem (_rb_build and its helpers) is in setup.jl, shared with output.jl.
 
 @testset "Robustness of the API" begin
   @testset "Errors at setup" begin

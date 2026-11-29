@@ -1,0 +1,845 @@
+# Methods, part 1 (group methods): several constraints, the augmented Lagrangian, frozen zones, the oracle, OC and
+# SiMPL, rejected steps, continuation, checkpoint and resume, failures, the nonlinear volume constraint
+
+@testset "Methods (part 1)" begin
+
+  @testset "Several constraints: oracle and the check of the optimiser" begin
+    q = compliance_problem()
+    (; z, dΩ, θ) = q
+    vol = sum(∫(1.0)dΩ)
+    Vraw = Functional(θ -> sum(∫(θ.ρ)dΩ), q.θv; dJdθ = θ -> (δ -> ∫(δ)dΩ), scale = :bound, linear = true)
+    B = q.boundary(scale = :initial)
+    Vp = Functional(θ -> sum(∫(θ.ρ)dΩ), θ; dJdθ = θ -> (δ -> ∫(δ)dΩ), scale = 2.0)
+    pb = Optimization(z; objective = q.C,
+                      constraints = (volume = q.Vol, floor = Constraint(Vraw; min = 0.1vol), tip = Constraint(B; max = 1e3),
+                                     band = Constraint(Vp; min = 0.1vol, max = 0.9vol)))
+    o = FunctionalOracle(pb, Euclidean())
+    @test HyperShape.Optimizers.num_constraints(o) == 4
+    foreach(i -> HyperShape.Optimizers.linear_constraint(o, i) === nothing &&
+                 HyperShape.Methods._is_linear(o, i) && _setup_constraint!(o, i, pb.ctx), 1:4)
+    zk = o.zk
+    copyto!(zk, get_values(z))
+    infos = [HyperShape.Optimizers.constraint_info(o, i) for i in 1:4]
+    @test infos[1].lo == -Inf && infos[1].hi == 0 && infos[1].linear && infos[1].design_only
+    @test infos[2].hi == Inf && infos[2].lo == 0 && infos[2].linear          # g = (F − min)/s ≥ 0
+    @test !infos[3].design_only && !infos[3].linear && infos[3].hi == 0
+    @test infos[4].lo ≈ -0.8vol / 2.0 && infos[4].hi == 0 && !infos[4].linear
+    f0 = HyperShape.Optimizers.objective(o, zk)
+    gJ = HyperShape.Optimizers.gradient!(zeros(length(zk)), o, zk)
+    gs = map(1:4) do i
+      gi = HyperShape.Optimizers.constraint(o, i, zk)
+      i == 2 && @test gi ≈ (sum(∫(q.θv.ρ)dΩ) - 0.1vol) / (0.1vol) rtol = 1e-12
+      i == 4 && @test gi ≈ (sum(∫(θ.ρ)dΩ) - 0.9vol) / 2.0 rtol = 1e-12
+      HyperShape.Optimizers.constraint_gradient!(zeros(length(zk)), o, i, zk)
+    end
+    HyperShape.Optimizers.objective(o, zk)
+    w = [0.3, -1.2, 0.0, 2.0]
+    dL = HyperShape.Optimizers.weighted_gradient!(zeros(length(zk)), o, 1.5, w, zk)
+    @test dL ≈ 1.5 .* gJ .+ sum(w[i] .* gs[i] for i in 1:4) rtol = 1e-10
+    @test_throws DimensionMismatch HyperShape.Optimizers.weighted_gradient!(zeros(length(zk)), o, 1.0, [1.0], zk)
+    # constraints with weight zero (one on other physical fields): the gradient of the objective, bit for bit
+    @test HyperShape.Optimizers.weighted_gradient!(zeros(length(zk)), o, 1.0, zeros(4), zk) == gJ
+    # another active set: same tuple of functionals, nothing to compile
+    w2 = [0.0, 0.0, 0.7, 0.0]
+    dL2 = HyperShape.Optimizers.weighted_gradient!(zeros(length(zk)), o, 1.5, w2, zk)
+    @test dL2 ≈ 1.5 .* gJ .+ 0.7 .* gs[3] rtol = 1e-10
+    # a rejected trial: the current design served from the snapshot, then the weighted gradient there
+    zt = clamp.(zk .+ 0.05 .* sin.(1:length(zk)), 0.0, 1.0)
+    HyperShape.Optimizers.objective(o, zt)
+    HyperShape.Optimizers.objective(o, zk)
+    @test HyperShape.Optimizers.weighted_gradient!(zeros(length(zk)), o, 1.5, w, zk) ≈ dL rtol = 1e-10
+    # who treats what: the volume native (OC, SiMPL), the others to the augmented Lagrangian, decided without solves
+    split(opt, lag = AugmentedLagrangian()) = HyperShape.Methods._native_split(pb, opt, lag)
+    @test split(OC()) == [1] && split(SiMPL()) == [1]
+    @test split(SiMPL(), AugmentedLagrangian(native = ())) == Int[]
+    @test_throws ArgumentError split(OC(), AugmentedLagrangian(native = ()))           # OC needs one of its own
+    @test_throws ArgumentError split(SiMPL(), AugmentedLagrangian(native = (:tip,)))   # reads a state
+    @test_throws ArgumentError split(SiMPL(), AugmentedLagrangian(native = (:nope,)))
+    @test_throws ArgumentError split(SiMPL(), AugmentedLagrangian(native = (:volume, :volume)))
+    lower = Optimization(z; objective = q.C, constraints = (floor = Constraint(Vraw; min = 0.1vol),))
+    @test HyperShape.Methods._native_split(lower, SiMPL(), AugmentedLagrangian()) == Int[]
+    @test_throws ArgumentError HyperShape.Methods._native_split(lower, OC(), AugmentedLagrangian())
+    # the banner says who treats each constraint
+    buf = IOBuffer()
+    solve!(pb, DensityMethod(SiMPL(); metric = Euclidean()); maxiter = 1, verbose = 1, io = buf, stop = nothing)
+    out = String(take!(buf))
+    @test occursin("augmented Lagrangian: Bertsekas(μ0 = 1.0, growth = 1.0) (default)", out) && occursin("native", out)
+    # OC and SiMPL check by themselves what they are given (an oracle used outside solve!)
+    ol = FunctionalOracle(lower, Euclidean())
+    _setup_constraint!(ol, 1, lower.ctx)
+    @test_throws ArgumentError init(OC(), copy(get_values(z)), ol)
+    @test_throws ArgumentError init(SiMPL(), copy(get_values(z)), ol)
+    # an optimiser of the user that does not declare what it treats: every constraint goes to the augmented Lagrangian
+    @test HyperShape.Methods._native_split(q.problem, PlainOpt(), AugmentedLagrangian()) == Int[]
+    # a constraint that cannot be evaluated at the start, with scale = :initial
+    Vnan = Functional(θ -> NaN * sum(∫(θ.ρ)dΩ), q.θv; dJdθ = θ -> (δ -> ∫(δ)dΩ), scale = :initial)
+    on = FunctionalOracle(Optimization(z; objective = q.C, constraints = (bad = Vnan,)), Euclidean())
+    err = try HyperShape.Optimizers.constraint_info(on, 1); nothing catch e; e end
+    @test err isa ArgumentError && occursin("not finite", err.msg)
+  end
+
+  @testset "Augmented Lagrangian: two constraints with the state (thermal)" begin
+    # minimum physical volume s.t. compliance ≤ 1.3 C₀ (self-adjoint) and mean boundary value ≤ 1.2 B₀ (own adjoint)
+    p = state_problem(; n = 16, init = fill(0.6, 256))
+    (; θ, dΩ) = p
+    C0 = functional_value(p.compliance(scale = 1.0), nothing)
+    B0 = functional_value(p.boundary(scale = 1.0), nothing)
+    vol = Functional(θ -> ∫(θ.ρ)dΩ, θ; dJdθ = θ -> (δ -> ∫(δ)dΩ), scale = 1.0)
+    pb = Optimization(objective = vol, constraints = (compliance = Constraint(p.compliance(scale = :bound); max = 1.3C0),
+                                                      boundary = Constraint(p.boundary(scale = :bound); max = 1.2B0)))
+    r = solve!(pb, DensityMethod(SiMPL(); metric = LumpedMass(dΩ)); maxiter = 200, verbose = 0, stop = nothing)
+    h = r.history
+    # with a fixed penalty the step oscillates around the active constraint, and the trajectory depends on the rounding
+    # of the machine (CPU, --check-bounds): look at the last 50 iterations, with margin over what CI and the Mac give
+    # (largest violation 3e-3 to 8e-3, mean below 1e-3)
+    vb = h.violations.boundary[end-49:end]
+    @test maximum(h.violations.compliance[end-49:end]) == 0
+    @test minimum(vb) <= 1e-4 && sum(vb) / length(vb) <= 2e-3 && maximum(vb) <= 2e-2
+    @test h.multipliers.compliance[end] == 0 && h.constraints.compliance[end] < -0.1           # inactive
+    @test h.multipliers.boundary[end] > 0 && minimum(abs, h.constraints.boundary[end-9:end]) < 1e-3   # active
+    @test h.penalties.compliance[end] == 1.0 && h.penalties.boundary[end] == 1.0
+    @test h.objective[end] < 0.6                         # below the uniform start
+    @test sum(h.adjoint) <= r.iterations                  # at most one adjoint solve per iteration (one sweep)
+    # LinearInState: the same derivative as the form written by hand
+    Bl = Functional((u, θ) -> ∫(u)p.dΓ, p.S; dJdu = LinearInState(), fields = θ, scale = 1.0)
+    g1 = functional_gradient!(zeros(length(p.z)), Bl, nothing)
+    g2 = functional_gradient!(zeros(length(p.z)), p.boundary(scale = 1.0), nothing)
+    @test g1 ≈ g2 rtol = 1e-12
+  end
+
+  @testset "Augmented Lagrangian with a native constraint, a lower bound and a checkpoint" begin
+    # minimum compliance s.t. physical volume ≤ 0.4 (native) and mean boundary value ≥ 0.5 B₀ (augmented Lagrangian)
+    mk() = begin
+      p = state_problem(; n = 16, init = fill(0.4, 256))
+      B0 = functional_value(p.boundary(scale = 1.0), nothing)
+      pb = Optimization(objective = p.compliance(scale = :initial),
+                        constraints = (volume = Volume(p.θ, p.dΩ; max_fraction = 0.4),
+                                       boundary = Constraint(p.boundary(scale = :bound); min = 0.5B0)))
+      p, pb
+    end
+    p, pb = mk()
+    r = solve!(pb, DensityMethod(SiMPL(); metric = LumpedMass(p.dΩ)); maxiter = 320, verbose = 0, stop = nothing)
+    h = r.history
+    @test h.violations.volume[end] <= 1e-6 && h.violations.boundary[end] <= 1e-4
+    @test h.multipliers.boundary[end] < 0                 # the lower bound is active
+    @test isnan(h.penalties.volume[end]) && h.penalties.boundary[end] == 1.0
+    # a resumed run continues as the uninterrupted one (OC saves its memory; λ and μ are in the checkpoint)
+    dir = mktempdir()
+    runs = map((nothing, dir)) do resume
+      p, pb = mk()
+      resume === nothing ||
+        solve!(pb, DensityMethod(OC()); maxiter = 6, verbose = 0, stop = nothing, checkpoint = Checkpoint(filepath = dir, every = 6))
+      p, pb = mk()
+      solve!(pb, DensityMethod(OC()); maxiter = 12, verbose = 0, stop = nothing, resume)
+    end
+    @test runs[1].history.objective == runs[2].history.objective
+    @test runs[1].history.multipliers.boundary == runs[2].history.multipliers.boundary
+    @test get_values(runs[1].z) == get_values(runs[2].z)
+    ck = load_checkpoint(dir)
+    @test ck.handled == Dict(:volume => :native, :boundary => :lagrangian) && ck.lagrangian.updates == 6
+    # the split of the checkpoint must be the one of the run (both ways)
+    p, pb = mk()
+    pc = mktempdir()
+    solve!(pb, DensityMethod(SiMPL(); metric = LumpedMass(p.dΩ), lagrangian = AugmentedLagrangian(native = ()));
+           maxiter = 2, verbose = 0, stop = nothing, checkpoint = Checkpoint(filepath = pc, every = 2))
+    p, pb = mk()
+    @test_throws ArgumentError solve!(pb, DensityMethod(SiMPL(); metric = LumpedMass(p.dΩ)); maxiter = 4, verbose = 0, resume = pc)
+    # a monitor that throws: the checkpoint has the update of that iteration
+    p, pb = mk()
+    pf = mktempdir()
+    @test_throws OptimizationFailure solve!(pb, DensityMethod(OC()); maxiter = 6, verbose = 0, stop = nothing,
+                                            monitors = (b = _BadMonitor(3, Ref(0)),), checkpoint = Checkpoint(filepath = pf, every = 10))
+    @test load_checkpoint(pf).lagrangian.updates == load_checkpoint(pf).iteration == 3
+    # a run that ends with a constraint violated says so
+    p, _ = mk()
+    pv = Optimization(objective = p.compliance(scale = :initial),
+                      constraints = (far = Constraint(p.boundary(scale = :bound); min = 3 * functional_value(p.boundary(scale = 1.0), nothing)),))
+    buf = IOBuffer()
+    solve!(pv, DensityMethod(SiMPL(); metric = LumpedMass(p.dΩ)); maxiter = 1, verbose = 1, io = buf, stop = nothing)
+    @test occursin("constraints not met to their tolerance", String(take!(buf)))
+    p, pb = mk()
+    @test_throws ArgumentError solve!(pb, DensityMethod(SiMPL(); metric = LumpedMass(p.dΩ),
+                                      lagrangian = AugmentedLagrangian(native = ())); maxiter = 12, verbose = 0, resume = dir)
+    # a checkpoint of another version says which
+    tfile = joinpath(dir, "checkpoint.toml")
+    write(tfile, replace(read(tfile, String), "hypershape_checkpoint = 4" => "hypershape_checkpoint = 1"))
+    err = try load_checkpoint(dir); nothing catch e; e end
+    @test err isa ArgumentError && occursin("version 1", err.msg)
+  end
+
+  @testset "Frozen zones in the loop: consistency, banner, checkpoint" begin
+    for order in (0, 1)
+      q = frozen_mbb(; order)
+      rep = check_consistency((compliance = q.C, volume = q.Vol))
+      @test rep.passed && any(r -> occursin("frozen zone of θ.ρ", r.label) && occursin("8 cells", r.message), rep.results)
+    end
+    q = frozen_mbb()
+    buf = IOBuffer()
+    r = solve!(q.problem, DensityMethod(SiMPL(); metric = LumpedMass(q.dΩ)); maxiter = 20, verbose = 1, io = buf, stop = nothing)
+    @test occursin("ρ (88, 8 frozen cells)", String(take!(buf)))
+    χ = frozen_indicator(q.x, :ρ)
+    @test sum(∫(χ * (q.θ.ρ - 1.0) * (q.θ.ρ - 1.0))q.dΩ) == 0 && r.history.constraints.volume[end] <= 1e-6
+    # a resumed run continues as the uninterrupted one (OC), with the frozen cells in the checkpoint
+    dir = mktempdir()
+    runs = map((nothing, dir)) do resume
+      q = frozen_mbb()
+      resume === nothing ||
+        solve!(q.problem, DensityMethod(OC()); maxiter = 4, verbose = 0, stop = nothing, checkpoint = Checkpoint(filepath = dir, every = 4))
+      q = frozen_mbb()
+      solve!(q.problem, DensityMethod(OC()); maxiter = 8, verbose = 0, stop = nothing, resume)
+    end
+    @test runs[1].history.objective == runs[2].history.objective && get_values(runs[1].z) == get_values(runs[2].z)
+    @test load_checkpoint(dir).frozen_cells == Dict(:ρ => 8)
+  end
+
+  @testset "Constraint(F; max = 0) is the functional alone (bit for bit)" begin
+    hs = map((c -> c, c -> Constraint(c; max = 0.0))) do wrap
+      q = compliance_problem()
+      pb = Optimization(q.z; objective = q.C, constraints = (volume = wrap(q.Vol),))
+      r = solve!(pb, DensityMethod(OC(); metric = Euclidean()); maxiter = 6, verbose = 0, stop = nothing)
+      (r.history.objective, r.history.constraints.volume, copy(get_values(r.z)))
+    end
+    @test hs[1] == hs[2]
+  end
+
+  @testset "Oracle: volume vector, linearity, metric ($(design))" for design in (:P0, :P1)
+    q = compliance_problem(; design)
+    m = collect(assemble_vector(v -> ∫(v)q.dΩ, q.Vρ))
+    o = FunctionalOracle(q.problem, LumpedMass(q.dΩ))
+    @test o.metric ≈ m
+    design === :P0 && @test all(≈(1 / 64), o.metric)
+    _setup_constraint!(o, 1, q.problem.ctx)
+    @test o.a[1] ≈ m ./ (0.4 * sum(m))
+    @test o.V[1] ≈ 1.0 atol = 1e-12            # (∫ρ - 0.4|Ω|)/(0.4|Ω|) ≤ 0  ⇔  aᵀz ≤ 1
+    # a projected volume is not linear in z
+    Vp = Functional(θ -> sum(∫(θ.ρ)q.dΩ) - 0.4, q.θ; dJdθ = θ -> (δ -> ∫(δ)q.dΩ), scale = 0.4, linear = true)
+    bad = Optimization(q.z; objective = q.C, constraints = (volume = Vp,))
+    @test_throws ArgumentError solve!(bad, DensityMethod(OC(); metric = Euclidean()); maxiter = 2, verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3), stop = nothing)
+    @test FunctionalOracle(q.problem, Euclidean()).metric === nothing
+    # a uniform start at 0.3 used to hide a nonlinear constraint
+    q3 = compliance_problem(; design, init = 0.3)
+    Vp3 = Functional(θ -> sum(∫(θ.ρ)q3.dΩ) - 0.4, q3.θ; dJdθ = θ -> (δ -> ∫(δ)q3.dΩ), scale = 0.4, linear = true)
+    @test_throws ArgumentError solve!(Optimization(q3.z; objective = q3.C, constraints = (volume = Vp3,)),
+                                      DensityMethod(OC(); metric = Euclidean()); maxiter = 2, verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3), stop = nothing)
+    @test get_values(q3.z) == fill(0.3, length(q3.z))     # z restored after the probes
+    # the filtered, unprojected volume is linear and has the same vector (Neumann filter)
+    θf = PhysicalFields(q.x; ρ = HelmholtzFilter(q.Sf, q.dΩ))
+    Vf = Functional(θ -> sum(∫(θ.ρ)q.dΩ) - 0.4 * sum(m), θf; dJdθ = θ -> (δ -> ∫(δ)q.dΩ), scale = 0.4 * sum(m), linear = true)
+    of = FunctionalOracle(Optimization(q.z; objective = q.C, constraints = (volume = Vf,)), Euclidean())
+    _setup_constraint!(of, 1, q.problem.ctx)
+    @test of.a[1] ≈ m ./ (0.4 * sum(m)) rtol = 1e-10
+  end
+
+  @testset "Problem and method arguments" begin
+    q = compliance_problem()
+    c = Optimization(q.z; objective = q.C, constraints = (volume = q.Vol,)).constraints
+    @test keys(c) == (:volume,) && c.volume.F === q.Vol && (c.volume.lo, c.volume.hi) == (-Inf, 0.0)
+    @test Optimization(objective = q.C, constraints = (volume = q.Vol,)).z === q.z          # z deduced
+    @test_throws ArgumentError Optimization(q.z; objective = q.C, constraints = q.Vol)       # not named
+    @test_throws ArgumentError Optimization(q.z; objective = q.C, constraints = (q.Vol,))
+    # several constraints and constraints with states are problems; whether the optimiser treats them, solve! checks
+    @test length(Optimization(q.z; objective = q.C, constraints = (a = q.Vol, b = q.Vol)).constraints) == 2
+    @test Optimization(q.z; objective = q.C, constraints = (c = q.C,)).constraints.c.F === q.C
+    @test_throws ArgumentError Optimization(q.z; objective = q.C, constraints = (c = 1.0,))   # not a functional
+    @test_throws ArgumentError Optimization(q.z; objective = q.C, constraints = (objective = q.Vol,))
+    @test occursin("volume", sprint(show, Optimization(objective = q.C, constraints = (volume = q.Vol,))))
+    # short show methods (no fields of the mesh in the REPL)
+    for obj in (q.problem, q.C, q.S, q.θ, q.x, q.z, q.Sf)
+      @test length(sprint(show, obj)) < 200
+    end
+    # a monitor of the user: any object with a monitor_value method
+    qm = compliance_problem()
+    rm_ = solve!(qm.problem, DensityMethod(OC()); maxiter = 3, verbose = 0, stop = nothing,
+                 monitors = (count = _CountMonitor(Ref(0)), grey = Grey(qm.θ, qm.dΩ)))
+    @test rm_.history.monitors.count == [1.0, 2.0, 3.0] && keys(rm_.history.monitors) == (:count, :grey)
+    @test rm_.z === qm.z && rm_.time > 0 && occursin("OptResult(:maxiter", sprint(show, rm_))
+    @test_throws ArgumentError solve!(qm.problem, DensityMethod(OC()); maxiter = 2, verbose = 0, monitors = (bad = 1.0,))
+    @test_throws ArgumentError solve!(qm.problem, DensityMethod(OC()); maxiter = 2, verbose = 0, monitors = Grey(qm.θ, qm.dΩ))
+    @test rm_.history.monitors.count[end] == 3.0                  # evaluated once per iteration, not at the close
+    for bad in (:objective, :kkt, :S, :μ, :constraint)
+      @test_throws ArgumentError solve!(qm.problem, DensityMethod(OC()); maxiter = 2, verbose = 0,
+                                        monitors = NamedTuple{(bad,)}((Grey(qm.θ, qm.dΩ),)))
+    end
+    @test_throws ArgumentError solve!(qm.problem, DensityMethod(OC()); maxiter = 2, verbose = 0,
+                                      continuation = Continuation(β = qm.H => [1.0]; every = 2),
+                                      monitors = (β = Grey(qm.θ, qm.dΩ),))
+    # a monitor that throws: OptimizationFailure with the history and the checkpoint of that iteration
+    qb = compliance_problem()
+    dirb = mktempdir()
+    e = try
+      solve!(qb.problem, DensityMethod(OC()); maxiter = 6, verbose = 0, stop = nothing, monitors = (b = _BadMonitor(3, Ref(0)),),
+             checkpoint = Checkpoint(filepath = dirb, every = 10))
+    catch err
+      err
+    end
+    @test e isa OptimizationFailure && occursin("monitor threw at iteration 3", e.msg) && e.iterations == 3
+    @test e.history.monitors.b[1:2] == [1.0, 1.0] && isnan(e.history.monitors.b[3])
+    @test load_checkpoint(dirb).iteration == 3
+    # any other exception (here, the post driver) writes a checkpoint at the last accepted design and is rethrown
+    qp = compliance_problem()
+    dirp = mktempdir()
+    postp = OptPostProcessor((p, ctx) -> ctx.iteration == 3 && error("driver"); every = 1, initial = false)
+    @test_throws ErrorException solve!(qp.problem, DensityMethod(OC()); maxiter = 6, verbose = 0, stop = nothing,
+                                       checkpoint = Checkpoint(filepath = dirp, every = 10), post = postp,
+                                       monitors = (grey = Grey(qp.θ, qp.dΩ),))
+    ckp = load_checkpoint(dirp)
+    @test ckp.iteration == 3 && ckp.history.n == 3 && length(ckp.history.monitors.grey) == 3
+    # a monitor that returns something else than a number
+    qn = compliance_problem()
+    @test_throws OptimizationFailure solve!(qn.problem, DensityMethod(OC()); maxiter = 2, verbose = 0, stop = nothing,
+                                            monitors = (v = _VecMonitor(),))
+    # wrong resume, positional constructors validated, public names
+    @test_throws ArgumentError solve!(qm.problem, DensityMethod(OC()); maxiter = 2, verbose = 0, resume = Checkpoint(filepath = dirb, every = 1))
+    @test_throws ArgumentError StopCriteria(-1.0, 10, nothing, nothing, nothing, nothing, nothing)
+    @test_throws ArgumentError RejectStep(2.0, 1)
+    @test_throws ArgumentError Checkpoint("x", 0)
+    for n in (:get_bounds, :changed!, :set_beta!, :design_gradient!, :update_fields!, :is_linear_field, :state_version,
+              :invalidate!, :refresh!, :default_stop, :default_metric, :monitor_value)
+      @test Base.ispublic(HyperShape, n) && !Base.isexported(HyperShape, n) && isdefined(HyperShape, n)
+    end
+    # the contract of a method, of a discretisation and of an optimiser: public, documented, reachable from HyperShape
+    for n in (:stepper, :build_oracle, :augmented_lagrangian, :check_problem, :method_label, :metric_label, :banner_lines,
+              :feasible_start, :needs_setup, :due, :rediscretize, :discretization_label, :Optimizer)
+      @test Base.ispublic(HyperShape, n) && !Base.isexported(HyperShape, n) && Docs.hasdoc(HyperShape, n)
+    end
+    @test Base.ispublic(HyperShape, :Optimizers)
+    for n in (:init, :step!, :reset!, :shrink!)
+      @test Base.ispublic(HyperShape.Optimizers, n) && Docs.hasdoc(HyperShape.Optimizers, n)
+    end
+    for obj in (Grey(qm.θ, qm.dΩ), Continuation(β = qm.H => [1.0, 2.0]; every = 2), DensityMethod(OC()), qm.H,
+                TanhProjection(β = 2.0, η = 0.5) ∘ HelmholtzFilter(qm.Sf, qm.dΩ), Checkpoint(filepath = "x", every = 2))
+      @test length(sprint(show, obj)) < 120
+    end
+    @test DensityMethod(OC()).metric isa Euclidean           # default metric of OC (which does not use it)
+    # SiMPL: LumpedMass() by default (decision of Jesús, 2026-11-28; it used to be mandatory), marked in the banner
+    @test DensityMethod(SiMPL()).metric isa LumpedMass{Nothing} && DensityMethod(SiMPL()).default_metric
+    @test HyperShape.default_metric(SiMPL()) isa LumpedMass{Nothing}
+    @test HyperShape.Optimizer === HyperShape.Optimizers.Optimizer && Base.ispublic(HyperShape, :Optimizer)
+    @test_throws r"PlainOpt needs a metric" DensityMethod(PlainOpt())   # another optimiser: still mandatory
+    @test_throws ArgumentError DensityMethod(OC(); metric = :lumped)
+    @test_throws r"maxiter is mandatory" solve!(q.problem, DensityMethod(OC()))   # maxiter is mandatory
+    @test_throws r"maxiter must be an integer" solve!(q.problem, DensityMethod(OC()); maxiter = 2.5)
+    # keywords without effect (A5): an error at construction
+    @test_throws r"move_min has no effect with adapt = nothing" OC(adapt = nothing, move_min = 0.01)
+    @test OC(adapt = nothing).move_min == 1e-3 && OC(move_min = 0.01).move_min == 0.01
+    @test_throws r"progress, window have no effect with growth = 1" Bertsekas(progress = 0.5, window = 3, μmax = 10.0)
+    # a fixed penalty above 100: μmax is not used with growth = 1 (accepted, not checked against μ0, as on main)
+    @test Bertsekas(μ0 = 200.0, μmax = 300.0).μ0 == 200.0 && Bertsekas(μ0 = 200.0).μ0 == 200.0
+    @test_throws r"μmax must be at least μ0" Bertsekas(μ0 = 200.0, growth = 1.5)
+    @test_throws r"window has no effect with growth = 1" Bertsekas(window = 3)
+    @test Bertsekas(growth = 1.5, window = 3).window == 3 && Bertsekas().window == 50
+    @test_throws r"window only acts together with objective_range" StopCriteria(window = 20, change_tol = 1e-2)
+    @test_throws r"phase_window only acts together with phase_tol" StopCriteria(phase_window = 3, change_tol = 1e-2)
+    @test_throws r"material_window only acts together with material_tol" StopCriteria(material_window = 3, change_tol = 1e-2)
+    @test StopCriteria(objective_range = 1e-3, window = 20).window == 20 && StopCriteria(change_tol = 1e-2).window == 10
+    @test_throws ArgumentError solve!(q.problem, DensityMethod(OC()); maxiter = 2, on_failure = :reject)
+    @test_throws ArgumentError solve!(q.problem, DensityMethod(OC()); maxiter = 2, on_failure = nothing)
+    @test_throws ArgumentError RejectStep(shrink = 1.5, max_attempts = 2)
+    @test_throws ArgumentError StopCriteria(change_tol = -1)
+    @test_throws ArgumentError Continuation(β = q.H => [1, 2], γ = q.H => [1]; every = 2)
+    @test_throws ArgumentError Continuation(β = 3 => [1, 2]; every = 2)
+    @test HyperShape.solve! === Gridap.solve!
+    ctx = q.problem.ctx
+    @test_throws ArgumentError (ctx.iteration = 3)
+    @test_throws ArgumentError OptContext(:other)
+  end
+
+  @testset "OC and SiMPL decrease the objective and keep the volume ($(design))" for design in (:P0, :P1)
+    for opt in (OC(), SiMPL())
+      q = compliance_problem(; design)
+      metric = opt isa OC ? Euclidean() : LumpedMass(q.dΩ)
+      seen = Tuple[]
+      r = solve!(q.problem, DensityMethod(opt; metric); maxiter = 15, verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3),
+                 post = OptPostProcessor((_, ctx) -> push!(seen, (ctx.iteration, ctx.attempt, ctx.phase)); every = 1, initial = false), stop = nothing)
+      h = r.history
+      @test r.status === :maxiter && r.iterations == 15 && length(h) == 15
+      @test h.objective[end] < 0.9 * h.objective[1]
+      @test all(<=(2e-3), h.constraints.volume)                      # OC: up to its bisection tolerance
+      @test r.objective ≈ h.objective[end]
+      @test first.(seen) == 1:15 && all(s -> s[3] === :optimization, seen)
+      opt isa SiMPL && @test nonincreasing(h.objective)
+      # solves per iteration (after the first): self-adjoint, so no adjoint
+      @test all(==(0), h.adjoint)
+      if opt isa OC
+        @test all(==(1), h.forward[2:end]) && all(==(2), h.filter[2:end])
+      else
+        @test all(h.filter[2:end] .== h.forward[2:end] .+ 1)
+      end
+      @test any(c -> c[2] === q.problem.ctx, q.ctxs)        # the user's solve receives the context of the problem
+    end
+  end
+
+  @testset "Functional with an adjoint" begin
+    q = compliance_problem()
+    (; z, θ, S, dΓ) = q
+    B = Functional((u, θ) -> ∫(u)dΓ, S; dJdu = u -> (w -> ∫(w)dΓ), fields = θ, scale = :initial)
+    r = solve!(Optimization(z; objective = B, constraints = (volume = q.Vol,)), DensityMethod(OC(); metric = Euclidean());
+               maxiter = 6, verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3), stop = nothing)
+    @test all(==(1), r.history.adjoint[2:end])
+    @test r.history.objective[end] < r.history.objective[1]
+  end
+
+  @testset "Rejected steps" begin
+    # the third forward solve fails once
+    cnt = Ref(0)
+    q = compliance_problem(; solve_flag = () -> (cnt[] += 1; cnt[] != 3))
+    # scalar move limit (adapt = nothing): exact values of the step; the adaptive case is tested in Optimizers
+    r = solve!(q.problem, DensityMethod(OC(adapt = nothing); metric = Euclidean()); maxiter = 6, verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3), stop = nothing)
+    h = r.history
+    k = findfirst(>(1), h.attempts)
+    @test k !== nothing && h.attempts[k] == 2
+    @test h.forward[k] == 2                     # the failed design and the retried one; the old design comes from the snapshot
+    @test h.step[k] ≈ 0.1 && h.step[k+1] ≈ 0.2   # move limit shrunk once, restored after the step stands
+    @test r.status === :maxiter
+    # every design fails after the second solve: abort, z at the last accepted design
+    cnt[] = 0
+    q = compliance_problem(; solve_flag = () -> (cnt[] += 1; cnt[] <= 2))
+    accepted = Vector{Float64}[]
+    @test_throws OptimizationFailure solve!(q.problem, DensityMethod(OC(); metric = Euclidean()); maxiter = 6,
+                                            verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 2),
+                                            post = OptPostProcessor((_, ctx) -> push!(accepted, copy(get_values(q.z))); every = 1, initial = false), stop = nothing)
+    @test get_values(q.z) == last(accepted)
+    # the forward problem fails at the start
+    q = compliance_problem(; solve_flag = () -> false)
+    err = try
+      solve!(q.problem, DensityMethod(SiMPL(); metric = Euclidean()); maxiter = 3, verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 2), stop = nothing)
+      nothing
+    catch e
+      e
+    end
+    @test err isa OptimizationFailure && occursin("first iteration", sprint(showerror, err))
+    @test err.iterations == 0 && isempty(err.history.iteration) && all(isempty, err.history.continuation)
+  end
+
+  @testset "OC: move limit per continuation stage, banner" begin
+    for adapt in (nothing, (0.7, 1.2))
+      q = compliance_problem()
+      oc = OC(; adapt)
+      io = IOBuffer()
+      r = solve!(q.problem, DensityMethod(oc); maxiter = 6, stop = nothing, io, verbose = 1,
+                 continuation = Continuation(β = q.H => [1.0, 2.0, 4.0], move = oc => [0.2, 0.1, 0.05]; every = 2))
+      st = r.history.step
+      if adapt === nothing
+        @test st == [0.2, 0.2, 0.1, 0.1, 0.05, 0.05]
+      else
+        @test all(st[1:2] .<= 0.2 + 1e-12) && all(st[3:4] .<= 0.1 + 1e-12) && all(st[5:6] .<= 0.05 + 1e-12)
+        @test st[3] ≈ 0.1 && st[5] ≈ 0.05      # restored to the new ceiling at the jump
+      end
+      @test oc.move == 0.2                                    # the move of the OC is restored at the end
+      out = String(take!(io))
+      @test occursin(adapt === nothing ? "OC: move 0.2 (continued) · fixed (top88)" : "adaptive per entry ×0.7/×1.2, floor 0.001", out)
+    end
+    @test_throws ArgumentError Continuation(move = OC() => [0.2, -0.1]; every = 2)
+    @test_throws ArgumentError Continuation(move = OC() => [0.2, 5e-4]; every = 2)   # below move_min
+    q = compliance_problem()
+    @test_throws ArgumentError solve!(q.problem, DensityMethod(OC()); maxiter = 2, verbose = 0,
+                                      continuation = Continuation(move = OC() => [0.2, 0.1]; every = 1))
+    # the banner shows the move limit of the first stage
+    oc = OC()
+    io = IOBuffer()
+    solve!(q.problem, DensityMethod(oc); maxiter = 1, stop = nothing, io, verbose = 1,
+           continuation = Continuation(move = oc => [0.1, 0.05]; every = 2))
+    @test occursin("OC: move 0.1 (continued) ·", String(take!(io)))
+    @test_throws ArgumentError (OC().move = 0.1)
+    @test_throws ArgumentError OC(adapt = (1.2, 0.7))
+    @test_throws ArgumentError OC(move_min = 0.5)
+  end
+
+  @testset "OC: the move limit is restored after a standing step" begin
+    o = FunctionOracle(z -> sum(abs2, z .- 0.9) / 2, (d, z) -> (d .= z .- 0.9); constraint = (ones(4), 1.6))
+    opt = OC()
+    zz = fill(0.4, 4)
+    s = init(opt, zz, o)
+    shrink!(opt, s, 0.5)
+    @test step!(opt, s, zz, o, nothing).step ≈ 0.1
+    @test step!(opt, s, zz, o, nothing).step ≈ 0.2
+  end
+
+  @testset "Continuation and stopping" begin
+    q = compliance_problem()
+    set_beta!(q.H, 3.0)
+    sched = Continuation(β = q.H => [1.0, 2.0, 4.0]; every = 3)
+    r = solve!(q.problem, DensityMethod(SiMPL(); metric = LumpedMass(q.dΩ)); maxiter = 12, continuation = sched,
+               verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3), stop = nothing)
+    @test r.history.continuation.β[1:9] == [1, 1, 1, 2, 2, 2, 4, 4, 4]
+    @test q.H.β == 4.0 && keys(r.history.continuation) == (:β,)
+    # a criterion always met: one iteration per stage, stop in the last one
+    q = compliance_problem()
+    r = solve!(q.problem, DensityMethod(SiMPL(); metric = LumpedMass(q.dΩ)); maxiter = 12, stop = StopCriteria(change_tol = 1.0),
+               continuation = Continuation(β = q.H => [1.0, 2.0, 4.0]; every = 3, close_early = true), verbose = 0,
+               on_failure = RejectStep(shrink = 0.5, max_attempts = 3))
+    @test r.status === :converged && r.reason === :change_tol && r.iterations == 6   # not at the first iteration of a stage
+    @test r.history.continuation.β == [1, 1, 2, 2, 4, 4]
+    # by default the criteria only act in the last stage: the earlier stages run their `every` iterations
+    q = compliance_problem()
+    r = solve!(q.problem, DensityMethod(SiMPL(); metric = LumpedMass(q.dΩ)); maxiter = 12, stop = StopCriteria(change_tol = 1.0),
+               continuation = Continuation(β = q.H => [1.0, 2.0, 4.0]; every = 3), verbose = 0)
+    @test r.status === :converged && r.iterations == 8 && r.history.continuation.β == [1, 1, 1, 2, 2, 2, 4, 4]
+    # kkt with an optimiser that does not compute it
+    q = compliance_problem()
+    @test_throws ArgumentError solve!(q.problem, DensityMethod(OC(); metric = Euclidean()); maxiter = 3, stop = StopCriteria(kkt_tol = 1e-3),
+                                      verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3))
+    q = compliance_problem()
+    r = solve!(q.problem, DensityMethod(SiMPL(); metric = LumpedMass(q.dΩ)); maxiter = 200, stop = StopCriteria(objective_range = 1e-4, window = 3),
+               verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3))
+    @test r.status === :converged && r.reason === :objective_range && r.iterations < 200
+    # stationarity measure: recorded by SiMPL and OC, absolute and relative criteria
+    for opt in (SiMPL(), OC())
+      q = compliance_problem()
+      r = solve!(q.problem, DensityMethod(opt; metric = LumpedMass(q.dΩ)); maxiter = 8, stop = nothing, verbose = 0,
+                 on_failure = RejectStep(shrink = 0.5, max_attempts = 3))
+      S = r.history.stationarity
+      @test length(S) == r.iterations && all(isfinite, S) && all(>(0), S)
+      q = compliance_problem()
+      r2 = solve!(q.problem, DensityMethod(opt; metric = LumpedMass(q.dΩ)); maxiter = 50, verbose = 0,
+                  stop = StopCriteria(stationarity_tol = 2 * minimum(S)), on_failure = RejectStep(shrink = 0.5, max_attempts = 3))
+      @test r2.status === :converged && r2.reason === :stationarity_tol && r2.iterations <= 8
+      q = compliance_problem()
+      r3 = solve!(q.problem, DensityMethod(opt; metric = LumpedMass(q.dΩ)); maxiter = 50, verbose = 0,
+                  stop = StopCriteria(stationarity_rtol = 2 * minimum(S) / S[1]), on_failure = RejectStep(shrink = 0.5, max_attempts = 3))
+      @test r3.status === :converged && r3.reason === :stationarity_rtol && r3.iterations <= 8
+    end
+    @test_throws ArgumentError StopCriteria(stationarity_tol = -1.0)
+    @test_throws ArgumentError StopCriteria(stationarity_rtol = -1.0)
+    # OC and SiMPL give the same S at the same design and metric
+    q1, q2 = compliance_problem(), compliance_problem()
+    r1 = solve!(q1.problem, DensityMethod(OC(); metric = LumpedMass(q1.dΩ)); maxiter = 1, stop = nothing, verbose = 0)
+    r2 = solve!(q2.problem, DensityMethod(SiMPL(); metric = LumpedMass(q2.dΩ)); maxiter = 1, stop = nothing, verbose = 0)
+    @test r1.history.stationarity[1] ≈ r2.history.stationarity[1] rtol = 1e-10
+    # an optimiser that does not compute it (stationarity NaN): error when a criterion asks for it
+    q = compliance_problem()
+    @test_throws ArgumentError solve!(q.problem, DensityMethod(NoStatOpt(); metric = LumpedMass(q.dΩ)); maxiter = 3, verbose = 0,
+                                      stop = StopCriteria(stationarity_tol = 1e-3))
+    q = compliance_problem()
+    rn = solve!(q.problem, DensityMethod(NoStatOpt(); metric = LumpedMass(q.dΩ)); maxiter = 2, verbose = 0, stop = nothing)
+    @test all(isnan, rn.history.stationarity)
+  end
+
+  @testset "Checkpoint and resume" begin
+    dir = mktempdir()
+    run(q, maxiter; kwargs...) = solve!(q.problem, DensityMethod(OC(); metric = Euclidean()); maxiter, verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3), kwargs..., stop = nothing)
+    qa = compliance_problem()
+    ra = run(qa, 8)
+    qb = compliance_problem()
+    rb = run(qb, 4; checkpoint = Checkpoint(filepath = dir, every = 2))
+    @test isfile(joinpath(dir, "checkpoint.toml")) && isfile(joinpath(dir, "z_4.bin")) && isfile(joinpath(dir, "history_4.csv"))
+    @test !isfile(joinpath(dir, "z_2.bin")) && !isfile(joinpath(dir, "memory_2.bin"))   # older files deleted
+    ck = load_checkpoint(dir)
+    @test ck.optimizer == "OC" && keys(ck.memory) == (:started, :shift, :m, :dprev, :z_old)   # adaptive move limits saved
+    @test ck isa OptState && ck.method == "DensityMethod(OC)" && haskey(ck.linear_offsets, :volume)
+    @test ck.iteration == 4 && ck.z == get_values(qb.z) && length(ck.history.objective) == 4
+    qc = compliance_problem()
+    rc = run(qc, 8; resume = ck)
+    @test get_values(qc.z) == get_values(qa.z)            # OC with adaptive limits resumes exactly
+    @test rc.history.objective == ra.history.objective && rc.history.iteration == 1:8
+    @test qc.C.scale[] == qa.C.scale[]                    # the scale fixed in the first run
+    # SiMPL resumes (not bit-identical) and the checks on the checkpoint
+    qd = compliance_problem()
+    rd = solve!(qd.problem, DensityMethod(SiMPL(); metric = LumpedMass(qd.dΩ)); maxiter = 6, resume = ck,
+                verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3), stop = nothing)
+    @test rd.iterations == 6 && rd.history.objective[end] <= rd.history.objective[5] * (1 + 1e-12)
+    qe = compliance_problem(; design = :P1)
+    @test_throws ArgumentError run(qe, 8; resume = ck)
+    @test_throws ArgumentError run(compliance_problem(), 4; resume = ck)   # already at maxiter
+  end
+
+  @testset "SiMPL resumes exactly; problem.state; LumpedMass(); multipliers of the result" begin
+    hcols(h) = (h.objective, h.kkt, h.stationarity, h.change, h.step, h.constraints.volume, h.multipliers.volume)
+    for (design, kind) in ((:P0, :linear), (:P1, :projected))
+      mk() = (q = compliance_problem(; design);
+              V = kind === :linear ? q.Vol : Volume(q.θ, q.dΩ; max_fraction = 0.4);
+              (q, Optimization(q.z; objective = q.C, constraints = (volume = V,))))
+      run(q, pb, maxiter; kw...) = solve!(pb, DensityMethod(SiMPL(); metric = LumpedMass(q.dΩ)); maxiter, verbose = 0, stop = nothing, kw...)
+      qa, pa = mk(); ra = run(qa, pa, 10)
+      dir = mktempdir()
+      qb, pb = mk(); run(qb, pb, 5; checkpoint = Checkpoint(filepath = dir, every = 5))
+      ck = load_checkpoint(dir)
+      @test keys(ck.memory) == (:k, :μ, :α_prev, :shift, :ψ, :ψ_prev, :z_prev, :g_prev)
+      qc, pc = mk(); rc = run(qc, pc, 10; resume = ck)
+      @test hcols(rc.history) == hcols(ra.history) && get_values(qc.z) == get_values(qa.z)
+      # without files: the state the problem keeps
+      @test pb.state[] isa OptState && pb.state[].iteration == 5
+      qd, pd = mk(); rd = run(qd, pd, 10; resume = pb.state[])
+      @test hcols(rd.history) == hcols(ra.history)
+      @test ra.multipliers.volume == ra.history.multipliers.volume[end]
+    end
+    q = compliance_problem(; design = :P1)
+    @test HyperShape.Methods._metric_vector(LumpedMass(), q.z) ≈ HyperShape.Methods._metric_vector(LumpedMass(q.dΩ), q.z) rtol = 1e-14
+  end
+
+  @testset "A method of the user runs in the common loop" begin
+    q = compliance_problem()
+    r = solve!(q.problem, _GradMethod(); maxiter = 15, verbose = 0, stop = nothing)
+    @test r.iterations == 15 && r.history.objective[end] < r.history.objective[1]
+    @test all(v -> v <= 1e-8, r.history.violations.volume)          # the volume in the augmented Lagrangian... or met
+    buf = IOBuffer()
+    solve!(compliance_problem().problem, _GradMethod(); maxiter = 1, verbose = 1, io = buf, stop = nothing)
+    @test occursin("_GradMethod", String(take!(buf)))
+    @test_throws ArgumentError solve!(compliance_problem().problem, _GradMethod(bad = true); maxiter = 1, verbose = 0)
+  end
+
+  @testset "3D ($(design))" for design in (:P0, :P1)
+    q = compliance_problem(; design, dim = 3, n = 4)
+    @test check_consistency(q.C, q.Vol).passed
+    r = solve!(q.problem, DensityMethod(SiMPL(); metric = LumpedMass(q.dΩ)); maxiter = 5, verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3), stop = nothing)
+    @test r.history.objective[end] < r.history.objective[1] && nonincreasing(r.history.objective)
+  end
+
+  @testset "Stalled: z, fields and state at the last accepted design" begin
+    sign = Ref(1.0)
+    q = compliance_problem(; sign)
+    r = solve!(q.problem, DensityMethod(SiMPL(max_backtracks = 1); metric = LumpedMass(q.dΩ)); maxiter = 10,
+               verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3), post = OptPostProcessor((_, ctx) -> (ctx.iteration == 2 && (sign[] = -1.0)); every = 1, initial = false), stop = nothing)
+    @test r.status === :stalled && r.iterations == 2
+    @test get_values(q.z) == r.state.z
+    @test get_free_dof_values(q.x.ρ) == get_values(q.z)
+    @test functional_value(q.C, q.problem.ctx) ≈ r.objective
+  end
+
+  @testset "Failures: state, fields and checkpoint" begin
+    dir = mktempdir()
+    cnt = Ref(0)
+    q = compliance_problem(; solve_flag = () -> (cnt[] += 1; cnt[] <= 2))
+    accepted = Vector{Float64}[]
+    err = try
+      solve!(q.problem, DensityMethod(OC(); metric = Euclidean()); maxiter = 6, verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 2),
+             checkpoint = Checkpoint(filepath = dir, every = 10), post = OptPostProcessor((_, ctx) -> push!(accepted, copy(get_values(q.z))); every = 1, initial = false), stop = nothing)
+      nothing
+    catch e
+      e
+    end
+    @test err isa OptimizationFailure
+    @test err.iterations == 1 && length(err.history) == 1 && err.history.iteration == [1]
+    @test get_free_dof_values(q.x.ρ) == get_values(q.z) == last(accepted)
+    # every solve fails now, also the one at the last accepted design, and the message says so
+    @test !HyperShape.Operators.is_converged(q.S) && occursin("could not be solved again", sprint(showerror, err))
+    ck = load_checkpoint(dir)
+    @test ck.iteration == 1 && ck.z == last(accepted)
+    # an adjoint that fails: non-finite gradient, checkpoint written
+    q = compliance_problem()
+    (; z, θ, S, dΓ, model_p, sens) = q
+    # an adjoint solve that gives a non-finite solution
+    Sbad = StateOperator(S.model, θ; adjoint = AdjointProblem(model_p; sensitivity = sens,
+                                                              solve = (m, b, ctx, stale) -> fill(NaN, length(b))))
+    B = Functional((u, θ) -> ∫(u)dΓ, Sbad; dJdu = u -> (w -> ∫(w)dΓ), scale = 1.0)
+    dir2 = mktempdir()
+    @test_throws OptimizationFailure solve!(Optimization(z; objective = B, constraints = (volume = q.Vol,)),
+                                            DensityMethod(OC(); metric = Euclidean()); maxiter = 3,
+                                            verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 2), checkpoint = Checkpoint(filepath = dir2, every = 10), stop = nothing)
+    @test isfile(joinpath(dir2, "checkpoint.toml"))
+  end
+
+  @testset "Phases seen by the user's solve (SiMPL, non-uniform start, jump)" begin
+    phases = Tuple{Int,Int,Symbol}[]
+    q = compliance_problem(; init = nothing, fraction = 0.7, phases)
+    r = solve!(q.problem, DensityMethod(SiMPL(); metric = LumpedMass(q.dΩ)); maxiter = 5,
+               continuation = Continuation(β = q.H => [2.0, 4.0]; every = 3), verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3), stop = nothing)
+    @test r.iterations == 5
+    # the first solve of iteration 1 and of the jump iteration are the current design
+    first_of(k) = phases[findfirst(p -> p[1] == k, phases)]
+    @test first_of(1)[3] === :optimization
+    @test first_of(4)[3] === :optimization
+    @test all(p -> p[3] in (:setup, :optimization, :linesearch), phases)
+  end
+
+  @testset "Resume in the middle of a continuation stage" begin
+    dir = mktempdir()
+    sched(q) = Continuation(β = q.H => [1.0, 2.0, 4.0]; every = 3)
+    run(q, maxiter; kwargs...) = solve!(q.problem, DensityMethod(OC(); metric = Euclidean()); maxiter, continuation = sched(q),
+                                        verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3), kwargs..., stop = nothing)
+    qa = compliance_problem(); ra = run(qa, 9)
+    qb = compliance_problem(); run(qb, 5; checkpoint = Checkpoint(filepath = dir, every = 5))
+    ck = load_checkpoint(dir)
+    @test ck.stage == 2 && ck.stage_iterations == 2
+    qc = compliance_problem(); rc = run(qc, 9; resume = ck)
+    @test get_values(qc.z) == get_values(qa.z)
+    @test rc.history.continuation == ra.history.continuation
+    qd = compliance_problem()
+    @test_throws ArgumentError solve!(qd.problem, DensityMethod(OC(); metric = Euclidean()); maxiter = 9, resume = ck,
+                                      continuation = Continuation(β = qd.H => [1.0]; every = 3), verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3), stop = nothing)
+  end
+
+  @testset "Objective criterion counts only the current stage" begin
+    q = compliance_problem()
+    r = solve!(q.problem, DensityMethod(OC(); metric = Euclidean()); maxiter = 40, stop = StopCriteria(objective_range = 5e-2, window = 2),
+               continuation = Continuation(β = q.H => [1.0, 2.0, 4.0, 8.0]; every = 20, close_early = true), verbose = 0,
+               on_failure = RejectStep(shrink = 0.5, max_attempts = 3))
+    c = r.history.continuation.β
+    lengths = [count(==(v), c) for v in unique(c)]
+    @test all(>=(2), lengths[1:end-1])          # window iterations at least before a stage can end
+    @test StopCriteria(objective_range = 1e-3).window == 10
+    @test_throws ArgumentError StopCriteria(objective_range = 1e-3, window = 1)
+  end
+
+  @testset "SiMPL without constraint, loop bookkeeping without allocations" begin
+    q = compliance_problem()
+    r = solve!(Optimization(q.z; objective = q.C), DensityMethod(SiMPL(); metric = LumpedMass(q.dΩ)); maxiter = 4,
+               verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3), stop = nothing)
+    @test r.history.objective[end] < r.history.objective[1] && isempty(r.history.constraints)
+    @test isempty(r.history.multipliers) && r.start_scaling === nothing
+    h = OptHistory(10, (:β,); constraints = (:volume,), monitors = (:grey,))
+    buf = [1.0]
+    row = (1, 1.0, NaN, NaN, 0.1, 0.2, 1, 1, 0, 2)
+    _record!(h, row, (0.0,), (0.5,), (NaN,), buf)
+    @test (@allocated _record!(h, row, (0.0,), (0.5,), (NaN,), buf)) == 0
+    st = StopCriteria(change_tol = 1e-3, objective_range = 1e-3, window = 2)
+    info = HyperShape.Optimizers.StepInfo(true, 1.0, 1.0, NaN, 0.1, 0.1, 0.0, 1, 0.0, NaN)
+    _stop_reason(st, info, h, 0)
+    @test (@allocated _stop_reason(st, info, h, 0)) == 0
+    for sa in (StopCriteria(change_tol = 1e-3, objective_range = 1e-3, window = 2, objective_atol = 1e-6),
+               StopCriteria(change_tol = 1e-3, objective_range = 1e-3, window = 2, combine = :all),
+               StopCriteria(change_tol = 1e-3, objective_range = 1e-3, window = 2, combine = :all, objective_atol = 1e-6))
+      _stop_reason(sa, info, h, 0)
+      @test (@allocated _stop_reason(sa, info, h, 0)) == 0
+    end
+    @test_throws ArgumentError Continuation(step = q.H => [1.0]; every = 2)    # history column name
+    @test_throws ArgumentError Continuation(β = q.H => [1.0, -2.0]; every = 2)
+  end
+
+  @testset "More review cases" begin
+    # a projected volume from a uniform 0.5 start with η = 0.5 on a finer mesh is not linear
+    q = compliance_problem(; n = 40, init = 0.5)
+    set_beta!(q.H, 3.0)
+    Vp = Functional(θ -> sum(∫(θ.ρ)q.dΩ) - 0.4, q.θ; dJdθ = θ -> (δ -> ∫(δ)q.dΩ), scale = 0.4, linear = true)
+    o = FunctionalOracle(Optimization(q.z; objective = q.C, constraints = (volume = Vp,)), Euclidean())
+    @test_throws ArgumentError _setup_constraint!(o, 1, q.problem.ctx)
+    # a start with values at the bounds: the first solve of SiMPL is the current design
+    phases = Tuple{Int,Int,Symbol}[]
+    q = compliance_problem(; init = [isodd(i) ? 0.0 : 0.8 for i in 1:64], phases)
+    solve!(q.problem, DensityMethod(SiMPL(); metric = LumpedMass(q.dΩ)); maxiter = 1, verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3), stop = nothing)
+    @test phases[findfirst(p -> p[1] == 1, phases)][3] === :optimization
+    # a resumed run stops where the uninterrupted one does
+    dir = mktempdir()
+    stopc = StopCriteria(objective_range = 2e-2, window = 2)
+    runs(q, maxiter; kwargs...) = solve!(q.problem, DensityMethod(OC(); metric = Euclidean()); maxiter, stop = stopc,
+                                         verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3), kwargs...)
+    ra = runs(compliance_problem(), 40)
+    @test ra.status === :converged
+    kstop = ra.iterations
+    runs(compliance_problem(), kstop - 1; checkpoint = Checkpoint(filepath = dir, every = 100))
+    rc = runs(compliance_problem(), 40; resume = load_checkpoint(dir))
+    @test rc.iterations == kstop
+    # a jump whose first design fails is undone: β and the checkpoint stay in the previous stage
+    hold = Ref{Any}(nothing)
+    qf2 = compliance_problem(; solve_flag = () -> hold[].β != 2.0)
+    hold[] = qf2.H
+    dir2 = mktempdir()
+    @test_throws OptimizationFailure solve!(qf2.problem, DensityMethod(OC(); metric = Euclidean()); maxiter = 6,
+                                            continuation = Continuation(β = qf2.H => [1.0, 2.0]; every = 2),
+                                            checkpoint = Checkpoint(filepath = dir2, every = 100), verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 2), stop = nothing)
+    ck = load_checkpoint(dir2)
+    @test ck.stage == 1 && ck.iteration == 2 && qf2.H.β == 1.0
+    # a fixed scale is kept on resume
+    q = compliance_problem()
+    rq = solve!(q.problem, DensityMethod(OC(); metric = Euclidean()); maxiter = 2, checkpoint = Checkpoint(filepath = dir, every = 100),
+                verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3), stop = nothing)
+    q2 = compliance_problem()
+    q2.Vol.scale[] = 7.0
+    solve!(q2.problem, DensityMethod(OC(); metric = Euclidean()); maxiter = 3, resume = load_checkpoint(dir),
+           verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3), stop = nothing)
+    @test q2.Vol.scale[] == 7.0
+    # a user's file in the checkpoint folder is not deleted
+    write(joinpath(dir, "z_notes.txt"), "keep")
+    solve!(compliance_problem().problem, DensityMethod(OC(); metric = Euclidean()); maxiter = 2, checkpoint = Checkpoint(filepath = dir, every = 1),
+           verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3), stop = nothing)
+    @test isfile(joinpath(dir, "z_notes.txt"))
+  end
+
+  @testset "Decisions of Jesús: stalls end a stage, infeasible starts, multipliers" begin
+    # no step at β = 1 (wrong gradient from iteration 3): the stage ends, β goes to 2, and the run stalls there
+    sign = Ref(1.0)
+    q = compliance_problem(; sign)
+    r = solve!(q.problem, DensityMethod(SiMPL(max_backtracks = 1); metric = LumpedMass(q.dΩ)); maxiter = 10,
+               continuation = Continuation(β = q.H => [1.0, 2.0]; every = 5), verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3),
+               post = OptPostProcessor((_, ctx) -> (ctx.iteration == 2 && (sign[] = -1.0)); every = 1, initial = false), stop = nothing)
+    @test r.status === :stalled && r.iterations == 2 && q.H.β == 2.0
+    # an infeasible start is scaled towards the lower bound and SiMPL runs
+    q = compliance_problem(; init = 0.6)
+    io = IOBuffer()
+    r = @test_logs solve!(q.problem, DensityMethod(SiMPL(); metric = LumpedMass(q.dΩ)); maxiter = 5, verbose = 0, io,
+                          on_failure = RejectStep(shrink = 0.5, max_attempts = 3), stop = nothing)        # level 0: no logs, nothing on io
+    @test isempty(take!(io)) && r.start_scaling ≈ 0.4 / 0.6
+    @test r.iterations == 5 && all(<=(1e-8), r.history.constraints.volume)
+    @test nonincreasing(r.history.objective)
+    # multipliers in the history
+    @test all(>=(0), r.history.multipliers.volume)
+    q = compliance_problem()
+    r = solve!(q.problem, DensityMethod(OC(); metric = Euclidean()); maxiter = 3, verbose = 0, on_failure = RejectStep(shrink = 0.5, max_attempts = 3), stop = nothing)
+    @test all(>(0), r.history.multipliers.volume)
+  end
+
+  @testset "Second review: stalls, solve counts, old checkpoints, scaled start" begin
+    # a stall ends a stage and the run goes on; the summary counts every forward solve of the call
+    q = compliance_problem(; n = 16)
+    c0 = q.nforward[]
+    io = IOBuffer()
+    r = solve!(q.problem, DensityMethod(SiMPL(max_backtracks = 0); metric = LumpedMass(q.dΩ)); maxiter = 30, io,
+               continuation = Continuation(β = q.H => [1.0, 2.0, 4.0, 8.0]; every = 6), on_failure = RejectStep(shrink = 0.5, max_attempts = 3), stop = nothing)
+    out = String(take!(io))
+    @test occursin("the stage ends", out)
+    ends = findfirst("the stage ends", out)
+    @test count(l -> occursin(r"^\s+\d+\s+\d\.\d{6}e[+-]\d\d", l), split(out[last(ends):end], '\n')) >= 1   # rows after it
+    m = match(r"solves: forward (\d+)", out)
+    @test parse(Int, m[1]) == q.nforward[] - c0
+    @test !occursin(r"─\n\s+it .*\n\s+─+\n\s+─", out)                   # no header without rows
+    # checkpoint: history by name, resume from the folder, checkpoints of other versions refused
+    dir = mktempdir()
+    q = compliance_problem()
+    rb = solve!(q.problem, DensityMethod(OC(); metric = Euclidean()); maxiter = 2, verbose = 0,
+                checkpoint = Checkpoint(filepath = dir, every = 2), stop = nothing)
+    ck = load_checkpoint(dir)
+    @test ck.history isa OptHistory && ck.history.multipliers.volume == rb.history.multipliers.volume
+    @test ck.history.constraints.volume == rb.history.constraints.volume
+    @test ck.history.stationarity == rb.history.stationarity && all(isfinite, ck.history.stationarity)
+    @test keys(ck.scales) == (:objective, :volume)
+    r1 = solve!(compliance_problem().problem, DensityMethod(OC(); metric = Euclidean()); maxiter = 4, verbose = 0,
+                resume = dir, stop = nothing)
+    @test r1.iterations == 4 && r1.history.multipliers.volume[1:2] == rb.history.multipliers.volume
+    tfile = joinpath(dir, "checkpoint.toml")
+    write(tfile, replace(read(tfile, String), "hypershape_checkpoint = 4" => "format = 5"))
+    @test_throws ArgumentError load_checkpoint(dir)
+    @test_throws ArgumentError load_checkpoint(mktempdir())
+    # the scaled start leaves the entries the constraint does not act on
+    q = compliance_problem()
+    nz = length(get_values(q.z))
+    a = ones(nz); a[1:5] .= 0
+    lb = zeros(nz)
+    zk = fill(0.6, nz)
+    of = FunctionalOracle(q.problem, Euclidean())
+    of.a[1] = a; of.V[1] = 0.4 * sum(a); of.lb .= lb
+    t = HyperShape.Methods._make_feasible!(of, zk)
+    @test t ≈ 0.4 / 0.6 && all(==(0.6), zk[1:5]) && dot(a, zk) ≈ 0.4 * sum(a)
+    # printing at level 0 allocates nothing
+    h = OptHistory(4, (:β,); constraints = (:volume,), monitors = (:grey,))
+    _record!(h, (1, 1.0, NaN, NaN, 0.1, 0.2, 1, 1, 0, 2), (0.0,), (0.5,), (NaN,), [1.0])
+    p0 = HyperShape.Methods._Printer(IOBuffer(), 0, nothing)
+    HyperShape.Methods._print_row(p0, h); HyperShape.Methods._print_event(p0, "x", :red)
+    @test (@allocated HyperShape.Methods._print_row(p0, h)) == 0
+    @test (@allocated HyperShape.Methods._print_event(p0, "x", :red)) == 0
+  end
+
+  @testset "Volume of the physical density: nonlinear constraint ($(name))" for name in (:OC, :SiMPL)
+    q = compliance_problem()
+    vol = sum(∫(1.0)q.dΩ)
+    V = Volume(q.θ, q.dΩ; max_fraction = 0.4)
+    @test !V.linear && Volume(q.x, q.dΩ; max_fraction = 0.4).linear
+    @test HyperShape.Variables.is_linear_field(q.θv, :ρ) && !HyperShape.Variables.is_linear_field(q.θ, :ρ)
+    @test check_consistency(V).passed                           # Taylor test of the projected volume
+    method = name === :OC ? DensityMethod(OC()) : DensityMethod(SiMPL(); metric = LumpedMass(q.dΩ))
+    io = IOBuffer()
+    r = solve!(Optimization(q.z; objective = q.C, constraints = (volume = V,)), method; maxiter = 30, io, verbose = 1,
+               continuation = Continuation(β = q.H => [3.0, 8.0]; every = 15), stop = nothing)
+    out = String(take!(io))
+    gs = r.history.constraints.volume
+    @test occursin("constraint: volume, nonlinear (tol $(name === :OC ? "1e-04" : "1e-06"))", out)
+    @test r.status === :maxiter && length(gs) == 30
+    if name === :OC
+      @test abs(gs[end]) <= 1e-4 && maximum(abs, gs[5:end]) <= 1e-3
+    else
+      @test all(<=(0), gs) && gs[end] >= -1e-6    # every accepted iterate feasible (the jump is restored at once)
+    end
+    @test all(isfinite, r.history.objective)
+    # the physical volume in the fields at the end is the constrained one
+    @test sum(∫(q.θ.ρ)q.dΩ) ≈ 0.4 * vol rtol = name === :OC ? 2e-4 : 2e-6
+  end
+end
