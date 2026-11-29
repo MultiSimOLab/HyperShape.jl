@@ -1319,6 +1319,7 @@ function _auto_native(opt::RDStep, problem, infos, names)
     "AugmentedLagrangian(native = (:name,)))"))
 end
 Optimizers.computes_kkt(::RDStep) = false
+reports_stationarity(::RDStep) = false
 _checks_linear_native(::RDStep) = true          # the step may leave a linear volume violated on purpose (max_step)
 Optimizers.memory(::RDStep, s::RDState, z) = (λ = s.λ,)
 function Optimizers.restore_memory!(::RDStep, s::RDState, z, v::NamedTuple)

@@ -1332,7 +1332,7 @@ same_history(a, b) = all(isequal(getproperty(a, c), getproperty(b, c)) for c in 
     out = String(take!(io))
     @test occursin("HyperShape · DensityMethod(SiMPL)", out) && occursin("continuation β: 1 → 2", out)
     @test occursin("scaled towards the lower bound", out)
-    @test occursin("objective", out) && occursin("f/a/F", out)
+    @test occursin("objective", out) && occursin(" f/F ", out) && !occursin("f/a/F", out)     # a self-adjoint compliance
     @test count(l -> occursin(r"^\s+\d+\s+\d\.\d{6}e[+-]\d\d", l), split(out, '\n')) == 6   # one row per iteration
     @test occursin("→ β = 2 (stage 2 of 2)", out)
     @test occursin("⚠ maximum number of iterations (6)", out) && occursin("solves: forward", out)
@@ -1342,7 +1342,7 @@ same_history(a, b) = all(isequal(getproperty(a, c), getproperty(b, c)) for c in 
     solve!(q.problem, DensityMethod(OC(); metric = Euclidean()); maxiter = 3, verbose = 1, io, stop = StopCriteria(change_tol = 1.0),
            on_failure = RejectStep(shrink = 0.5, max_attempts = 3))
     out = String(take!(io))
-    @test occursin("✓ converged", out) && !occursin("f/a/F", out)
+    @test occursin("✓ converged", out) && !occursin("f/F", out)
     # a rejected step and a failure
     io = IOBuffer()
     cnt[] = 0
@@ -1675,21 +1675,21 @@ same_history(a, b) = all(isequal(getproperty(a, c), getproperty(b, c)) for c in 
     @test HyperShape.step_solves === HyperShape.Methods.step_solves
     @test Base.ispublic(HyperShape, :step_solves) && !Base.isexported(HyperShape, :step_solves)
     @test :step_solves in propertynames(OptHistory(1)) && OptHistory(3).step_solves == zeros(Int, 3)
-    # OC and SiMPL: 0 in every row; the table and the summary are those of before (no f/a/F/s, no step)
+    # OC and SiMPL: 0 in every row; no counter s in the table, no step in the summary
     for opt in (OC(), SiMPL())
       io = IOBuffer()
       q = compliance_problem()
       r = solve!(q.problem, DensityMethod(opt; metric = LumpedMass(q.dΩ)); maxiter = 4, stop = nothing, io)
       out = String(take!(io))
       @test r.history.step_solves == zeros(Int, 4)
-      @test occursin("f/a/F ", out) && !occursin("f/a/F/s", out) && !occursin(", step ", out)
+      @test occursin(" f/F ", out) && !occursin("f/F/s", out) && !occursin(", step ", out)
       @test occursin(r"solves: forward \d+, adjoint \d+, filter \d+ · time", out)
       @test HyperShape.step_solves(HyperShape.Methods.stepper(DensityMethod(opt; metric = Euclidean())), nothing) === nothing
     end
     # a step of the user without the hook: zeros, no column
     io = IOBuffer()
     r = solve!(compliance_problem().problem, _GradMethod(); maxiter = 3, stop = nothing, io)
-    @test r.history.step_solves == zeros(Int, 3) && !occursin("f/a/F/s", String(take!(io)))
+    @test r.history.step_solves == zeros(Int, 3) && !occursin("f/F/s", String(take!(io)))
     # with the hook: the loop differences it per iteration, rejected attempts and shrink! in the row of the iteration
     cnt = Ref(0)
     q = compliance_problem(; solve_flag = () -> (cnt[] += 1; cnt[] != 4))
@@ -1700,9 +1700,9 @@ same_history(a, b) = all(isequal(getproperty(a, c), getproperty(b, c)) for c in 
     @test count(>(1), h.attempts) == 1
     @test h.step_solves == [2a + (a - 1) for a in h.attempts]     # 2 per attempt, 1 per shrink!
     @test sum(h.step_solves) == r.state.n[]
-    @test occursin("f/a/F/s", out) && occursin(", step $(r.state.n[]) · time", out)
+    @test occursin(" f/F/s ", out) && occursin(", step $(r.state.n[]) · time", out)
     kr = findfirst(>(1), h.attempts)
-    @test occursin(Regex("\\s\\d+/\\d+/\\d+/$(h.step_solves[kr])\\s"), out)      # the row with the rejected attempts
+    @test occursin(Regex("\\s\\d+/\\d+/$(h.step_solves[kr])\\s"), out)      # the row with the rejected attempts
     # a checkpoint keeps the column; a resumed run gives the same history
     dir = mktempdir()
     r1 = solve!(compliance_problem().problem, _CountMethod(); maxiter = 3, stop = nothing, verbose = 0,
@@ -1721,3 +1721,4 @@ same_history(a, b) = all(isequal(getproperty(a, c), getproperty(b, c)) for c in 
 end
 
 include("robustness.jl")
+include("output.jl")

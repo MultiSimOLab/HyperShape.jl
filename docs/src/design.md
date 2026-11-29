@@ -393,10 +393,14 @@ target 0.5, the design volume leaves the physical one at 0.64–0.68, the physic
   `result.start_scaling`. A resumed design is not touched, nor the design at a continuation jump.
 - **Convergence with a nonlinear constraint:** the stopping criteria count only when the constraint also holds to
   `constraint_tol`.
-- **Screen output:** `verbose = 2` (default) prints a banner, a row per iteration (objective, its relative change,
-  constraint, optimality measure, change, step, multiplier, continued parameters, solves, time), the events and a
-  closing line with the solves of the call; `1` omits the rows; `0` prints nothing. The output goes to `io`. For a
-  method whose step solves linear systems of its own (`ReactionDiffusion`), the column of solves is `f/a/F/s` and the
+- **Screen output:** `verbose = 2` (default) prints a banner (with the maps of the physical fields, the scales of the
+  functionals and the parameters of the optimiser), a row per iteration (objective, its relative change,
+  constraint, optimality measure, stationarity, change, step, multiplier, continued parameters, monitors, solves,
+  time; only the columns that the method fills, and only the counters of solves that can happen, explained by a
+  legend above the table), the events, a closing line with the objective also unscaled, the constraints at the last
+  design in their units and the solves of the call; `1` omits the rows; `0` prints nothing. The output goes to `io`.
+  For a method whose step solves linear systems of its own (`ReactionDiffusion`), the column of solves has the
+  counter `s` and the
   summary adds `step N`: the hook `HyperShape.step_solves(opt, state)` (accumulated since `init`, `nothing` by default),
   which the loop differences per iteration into `history.step_solves` (column 11 of the CSV), as it does with the
   forward, adjoint and filter solves. A density method has none: its table and summary do not change.
@@ -542,7 +546,7 @@ The whole script is `examples/cantilever_rd.jl`. The same method evolves a densi
   density; the interface map and one integral for a level set). The solves of the step are in `history.step_solves`
   (one per step, one per implicit substep of the double well, none with the explicit scheme, plus the unit response
   `φ̌` of the exact volume at each factorisation inside an iteration when values are held: after a rejected step and
-  at the return to the nominal Δt), in the column `f/a/F/s` and in the summary (`step N`); the line below it adds the
+  at the return to the nominal Δt), in the counter `s` of the column of solves and in the summary (`step N`); the line below it adds the
   factorisations and the evaluations of the volume (through the constraint and by the material meter). The `φ̌` that
   `init` solves (at the start, at a resume and at each rebuild) is counted only in the summary, so with held values
   the summary has one more solve per `init` than the sum of the column. A resume or a rebuild right after a rejected

@@ -128,7 +128,9 @@ function HelmholtzFilter(dΩ::Gridap.CellData.Measure; rmin::Real, order::Intege
   V = TestFESpace(Ω, ReferenceFE(lagrangian, Float64, order); conformity = :H1)
   U = TrialFESpace(V)
   r2 = (rmin / (2sqrt(3)))^2
-  a(u, v) = ∫(r2 * ∇(u) ⋅ ∇(v) + u * v)dΩ
+  solver = solve !== nothing ? "solve function of the user" :
+           haskey(kwargs, :ls) ? string(nameof(typeof(kwargs[:ls]))) : "LUSolver (default)"
+  a = _HelmholtzForm(r2, dΩ, Float64(rmin), solver)
   model = model_backend === nothing ? StaticLinearModel(a, U, V, NothingBC(); kwargs...) :
                                       StaticLinearModel(a, U, V, NothingBC(); backend = model_backend, kwargs...)
   op = solve === nothing ? LinearOperator(model) : LinearOperator(model; solve)
@@ -402,6 +404,31 @@ _pointwise(::Identity) = true
 _pointwise(::TanhProjection) = true
 _pointwise(::PointwiseMap) = true
 
+# the bilinear form of the short form of HelmholtzFilter, a callable so that the banner of solve! can show rmin and
+# the solver of the filter (the same operations as `(u, v) -> ∫(r2 * ∇(u) ⋅ ∇(v) + u * v)dΩ`)
+struct _HelmholtzForm{R,M} <: Function
+  r2::R
+  measure::M
+  rmin::Float64
+  solver::String       # for the banner: the solver given (`ls`), a solve function of the user or the default
+end
+(f::_HelmholtzForm)(u, v) = ∫(f.r2 * ∇(u) ⋅ ∇(v) + u * v)f.measure
+
+# the text of a stage in the banner of solve! (`nothing`: not shown, the identity and the mask of a frozen zone)
+_label_number(x) = isinteger(x) && abs(x) < 1e6 ? string(Int(x)) : string(round(x; sigdigits = 4))
+stage_label(s) = (n = string(nameof(typeof(s))); (endswith(n, "Stage") ? n[1:end-5] : n) * "()")
+stage_label(::IdentityStage) = nothing
+stage_label(::MaskStage) = nothing
+stage_label(s::TanhStage) = "TanhProjection(β = $(_label_number(s.h.β)), η = $(_label_number(s.h.η)))"
+stage_label(::PointwiseStage) = "PointwiseMap"
+stage_label(::CellMeanStage) = "CellMean()"
+function stage_label(s::FilterStage)
+  m = s.op.model
+  f = hasproperty(m, :bf) ? getproperty(m, :bf) : nothing
+  f isa _HelmholtzForm ? "HelmholtzFilter(rmin = $(_label_number(f.rmin)), $(f.solver))" :
+                         "HelmholtzFilter(operator of the user)"
+end
+
 # whether the stage has a derivative with respect to its input (Step() has none)
 is_differentiable(s) = true
 
@@ -450,6 +477,7 @@ is_interface_map(::StepStage) = true
 interface_label(::StepStage) = "Step()"
 _pointwise(::Step) = true
 Base.show(io::IO, ::Step) = print(io, "Step()")
+stage_label(::StepStage) = "Step()"
 
 """
     Ersatz(; backend = :compiled)

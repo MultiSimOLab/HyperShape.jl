@@ -199,7 +199,7 @@ phase_change(::Optimizer, state) = NaN
 Linear solves done so far by the step itself, with its own operator (not those of the state, the adjoint or the
 filter), counted from `init`; `nothing` (the default) for a step that has none. The loop records the difference over
 each iteration in `history.step_solves` (rejected attempts and `shrink!` included) and, when it is not `nothing`, shows
-it in the table (`f/a/F/s`) and in the summary (`step`). [`ReactionDiffusion`](@ref): the solves with its diffusion
+it in the table (the counter `s` of the column of solves) and in the summary (`step`). [`ReactionDiffusion`](@ref): the solves with its diffusion
 operator (one per step, one per implicit substep of a [`DoubleWell`](@ref), none with `scheme = :explicit`, and the
 unit response `φ̌` of the exact volume when it is solved at a factorisation inside an iteration). What `init` solves
 (the `φ̌` of the start, of a resume and of each rebuild) is in no row: only the summary counts it. A step of the user
@@ -543,7 +543,9 @@ end
 
 Base.show(io::IO, r::OptResult) =
   print(io, "OptResult(:", r.status, r.reason === nothing ? "" : " ($(r.reason))", ", ", r.iterations,
-        " iterations, objective ", @sprintf("%.6e", r.objective), ", ", @sprintf("%.2f", r.time), " s)")
+        " iterations, objective ", @sprintf("%.6e", r.objective),
+        r.problem isa Optimization ? _unscaled_objective(r.problem.objective, r.objective) : "", ", ",
+        @sprintf("%.2f", r.time), " s)")
 
 # ---------------------------------------------------------------------------------------------------------------
 # Checkpoint files
@@ -985,14 +987,20 @@ and the driver of the post-processor come from `physics_setup` (`monitors`, `out
 without a driver, `OptPostProcessor(; every, filepath)`); with a discretisation that rebuilds, they cannot be given
 here, nor a metric fixed on the mesh (`LumpedMass(dΩ)`; use `LumpedMass()`).
 
-Screen output (`verbose`, default `2`, printed to `io`): `0` nothing; `1` a banner (variables, constraint, metric,
-continuation, stopping criteria and failure handling, each marked when it is a default), the events (continuation
-jumps, rejected steps, stalls, a scaled start), a closing
-✓/⚠/✗ line and a summary of solves and time; `2` also a row per iteration: objective, its relative change,
-constraint (red above 1e-3), optimality measure `kkt`, stationarity measure `S`, change of z, step, multiplier,
-continued parameters, monitors, forward, adjoint and filter solves (and the solves of the step, `f/a/F/s`, for a
-method that counts them, see [`step_solves`](@ref HyperShape.Methods.step_solves): [`ReactionDiffusion`](@ref)), and
-time. `true` is `2`, `false` is `0`. The summary counts every solve of the call (those of rejected or stalled trials,
+Screen output (`verbose`, default `2`, printed to `io`): `0` nothing; `1` a banner (variables, constraints, metric,
+the maps of the physical fields with their parameters, the scale of each functional and where it comes from, the
+parameters of the optimiser, continuation, stopping criteria and failure handling, each marked when it is a default),
+the events (continuation jumps, rejected steps, stalls, a scaled start), a closing ✓/⚠/✗ line with the objective
+also in the units of the user (unscaled), a line with each constraint at the last design in its units (a `Volume` also
+as a fraction of its domain) and its scaled violation, and a summary of solves and time; `2` also a row per iteration,
+with a one-line legend above the first one: iteration, objective (scaled), its relative change, the constraint
+(scaled; `max viol` with several; red beyond its tolerance), optimality measure `kkt`, stationarity measure `S`,
+change of z, step, multiplier, continued parameters, monitors, the solves of the iteration and time. Only the
+columns that the method fills are shown: no `kkt` when the optimiser does not compute it (OC, `ReactionDiffusion`),
+no `S` with `ReactionDiffusion`, no constraint and multiplier without constraints, and only the counters of solves
+that can happen (`f` forward, `a` adjoint, `F` filter, `s` the solves of the step for a method that counts them, see
+[`step_solves`](@ref HyperShape.Methods.step_solves): [`ReactionDiffusion`](@ref)); `history` keeps every column.
+`true` is `2`, `false` is `0`. The summary counts every solve of the call (those of rejected or stalled trials,
 the setup and the final synchronisation included; `step` for a method that counts them).
 
 With a `checkpoint`, an exception that is not an [`OptimizationFailure`](@ref) (an error in a solve, post or monitor
@@ -1099,6 +1107,7 @@ function solve!(problem::Optimization, method::AbstractMethod; maxiter = nothing
   start_design!(method, problem)               # before any evaluation and any scale :initial
   native = _native_split(problem, opt, augmented_lagrangian(method))
   pr = _Printer(io, verbose, schedule, keys(monitors), length(problem.constraints) > 1)
+  _set_columns!(pr, problem, opt, maxiter)
   cont_names = schedule === nothing ? () : schedule.names
 
   k0, stage, stage_iters = 0, schedule === nothing ? 0 : 1, 0
@@ -1380,7 +1389,9 @@ function _segment!(problem, method, opt, resume, isfirst, run, hist, ctx, cont_b
   f_final = _sync!(oracle)                     # fields and forward state at the final design
   why = _suspicions(problem, method, opt, state, hist, run, zk, oracle, stop, schedule, pr)
   hint = !all(startswith("OC "), why) && _verdict(problem) !== true      # a real pass of check_consistency: no advice
-  _print_end(pr, status, reason, run.k, f_final, _last_monitors(hist, monitors); suspicious = !isempty(why))
+  _print_end(pr, status, reason, run.k, f_final, _last_monitors(hist, monitors); suspicious = !isempty(why),
+             objective = problem.objective)
+  _print_values(pr, problem, hist)
   isempty(why) || _print_event(pr, "⚠ suspicious result: " * join(why, "; ") *
                                    (hint ? " · check the derivatives: check_consistency(problem)" : ""),
                                :yellow)
