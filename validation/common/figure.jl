@@ -4,6 +4,24 @@
 # the label of a tick of the y axis: an integer as before, other values with %g
 _tick(J) = isinteger(J) ? string(Int(J)) : @sprintf("%g", J)
 
+# the solid cells of a 0/1 design as runs of material along each row, the top-left corner of the design at (x0, ytop)
+function _svg_runs!(io, x0, ytop, str, cell)
+  NX, NY = size(str)
+  for j in 1:NY
+    y = ytop + (NY - j) * cell
+    i = 1
+    while i <= NX
+      str[i, j] || (i += 1; continue)
+      i0 = i
+      while i <= NX && str[i, j]
+        i += 1
+      end
+      # a slight overlap with the next row: no gaps between rows
+      println(io, """<rect x="$(x0 + (i0 - 1) * cell)" y="$y" width="$((i - i0) * cell)" height="$(cell + 0.5)" fill="black"/>""")
+    end
+  end
+end
+
 """
     design_figure(path; designs, curves, vlines = (), ylabel, xlabel, note = "", xmax = 200,
                   xticks = (1, 50, 100, 150, 200), ystep = 50, cell = 4, stack = false, yfrom = 1, legend_top = false,
@@ -35,19 +53,7 @@ function design_figure(path; designs, curves, vlines = (), ylabel, xlabel, note 
   function design(x0, str, title, yo = 0)
     println(io, """<text x="$x0" y="$(15 + yo)">$(title[1])</text><text x="$x0" y="$(31 + yo)">$(title[2])</text>""")
     println(io, """<rect x="$x0" y="$(40 + yo)" width="$pw" height="$ph" fill="none" stroke="#999"/>""")
-    for j in 1:NY
-      y = 40 + yo + (NY - j) * cell
-      i = 1
-      while i <= NX                                       # runs of material along a row
-        str[i, j] || (i += 1; continue)
-        i0 = i
-        while i <= NX && str[i, j]
-          i += 1
-        end
-        # a slight overlap with the next row: no gaps between rows
-        println(io, """<rect x="$(x0 + (i0 - 1) * cell)" y="$y" width="$((i - i0) * cell)" height="$(cell + 0.5)" fill="black"/>""")
-      end
-    end
+    _svg_runs!(io, x0, 40 + yo, str, cell)
   end
   for (k, (str, title)) in enumerate(designs)
     stack ? design(W0, str, title, (k - 1) * (ph + 50)) : design(k * W0 + (k - 1) * pw, str, title)
@@ -93,7 +99,8 @@ end
 Writes an SVG with the 0/1 designs of `designs` in a grid of `ncol` columns, row by row: tuples
 `(str, (title1, title2), cell)`, `str[i, j]` true where cell `(i, j)` is solid (`i` along x, `j` along y from the
 bottom), drawn with `cell` pixels per cell (so that designs on different meshes have the same physical size). The
-reference goes first and its title says so. `note` is a line under the grid.
+title of the reference says so (first in a comparison of methods, last in a mesh study). `note` is a line under the
+grid.
 """
 function design_grid(path; designs, ncol = length(designs), note = "", gap = 20)
   nrow = cld(length(designs), ncol)
@@ -113,18 +120,7 @@ function design_grid(path; designs, ncol = length(designs), note = "", gap = 20)
     NX, NY = size(str)
     println(io, """<text x="$x0" y="$(y0 + 13)">$(title[1])</text><text x="$x0" y="$(y0 + 29)">$(title[2])</text>""")
     println(io, """<rect x="$x0" y="$(y0 + 38)" width="$(NX * cell)" height="$(NY * cell)" fill="none" stroke="#999"/>""")
-    for j in 1:NY
-      y = y0 + 38 + (NY - j) * cell
-      i = 1
-      while i <= NX                                       # runs of material along a row
-        str[i, j] || (i += 1; continue)
-        i0 = i
-        while i <= NX && str[i, j]
-          i += 1
-        end
-        println(io, """<rect x="$(x0 + (i0 - 1) * cell)" y="$y" width="$((i - i0) * cell)" height="$(cell + 0.5)" fill="black"/>""")
-      end
-    end
+    _svg_runs!(io, x0, y0 + 38, str, cell)
   end
   isempty(note) || println(io, """<text x="$gap" y="$(H - 10)" font-size="11">$note</text>""")
   println(io, "</svg>")

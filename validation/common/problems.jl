@@ -11,7 +11,10 @@
 #   build_cantilever_dw, cantilever_dw(; …)        the cantilever 2 × 1 with the double well from hole_seed
 #   build_compliance(; problem, design, …)         the compliance benchmarks with physical parameters (MBB beam with
 #                                                  every method, the first stage of Kim et al. 2020, the mesh study):
-#                                                  one problem, several blocks of design variables (BENCH_METHODS)
+#                                                  one problem (compliance_geometry), several blocks of design
+#                                                  variables (design_block, BENCH_METHODS, bench_case)
+#
+# Every build_* returns at least problem, C, Vol, z, θ, dΩ, cells (a function), jbin, monitors, n, hcell, vf, dofs.
 #
 # A run returns a named tuple with the result of `solve!`, the cell means of the physical field and what the fixed
 # report table needs (`cells`, `n`, `hcell`, `vf`, `jbin`: see report.jl and measures.jl).
@@ -101,10 +104,10 @@ function build_mbb(; case, nx, ny, order = 0, vf, rmin, Emin, cellmean = false, 
   V0 = design_space(model, 0)
   jbin = binary_evaluator(form, l, U, V, V0; Emin)
   jdens = density_evaluator(form, l, U, V, V0; Emin)          # J of a design given by one density per cell
-  cells = () -> cell_means(θ, dΩ, h * Ly / ny)
+  cells = () -> cell_means(θ, dΩ, h * Ly / ny)    # the filtered field is current after solve! (no refresh needed)
   method = opt -> DensityMethod(opt; metric = LumpedMass(dΩ))     # OC uses it only for the stationarity measure
   (; problem, C, Vol, z, θ, dΩ, cells, jbin, jdens, method, monitors = (grey = Grey(θ, dΩ),), nx, ny, n = (nx, ny),
-     hcell = (h, Ly / ny), vf)
+     hcell = (h, Ly / ny), vf, dofs = num_free_dofs(U))
 end
 
 """
@@ -272,9 +275,12 @@ function build_bridge(; nx = 200, ny = nx ÷ 2, seed = :hex)
   Vol = Volume(θ, dΩ; max_fraction = 0.3)
   problem = Optimization(z; objective = C, constraints = (volume = Vol,))
   V0 = FESpace(model, ReferenceFE(lagrangian, Float64, 0); conformity = :L2)
+  # the refresh of the fields with the internal update_fields! (kept: the snapshots call it during the optimisation, where
+  # evaluating the volume, as build_compliance does, would touch its counters; the references were measured with it)
   cells = () -> (HyperShape.update_fields!(θ, problem.ctx); collect(assemble_vector(v -> ∫(θ.χ * v)dΩ, V0)) ./ (h * h))
   jbin = binary_evaluator((Eh, u, v) -> ∫(Eh * (ε(v) ⊙ (σ ∘ ε(u))))dΩ, v -> ∫(t ⋅ v)dΓ, U, V, V0; Emin = 1e-5)
-  (; problem, C, Vol, z, θ, dΩ, cells, jbin, monitors = (;), nx, ny, n = (nx, ny), hcell = (h, 1 / ny), vf = 0.3)
+  (; problem, C, Vol, z, θ, dΩ, cells, jbin, monitors = (;), nx, ny, n = (nx, ny), hcell = (h, 1 / ny), vf = 0.3,
+     dofs = num_free_dofs(U))
 end
 
 """
@@ -321,14 +327,8 @@ x = 2, |y − ½| ≤ 0.1, plane stress (E = 1, ν = 0.3), volume fraction 0.5, 
 """
 function build_cantilever_dw(; nx = 200, ny = nx ÷ 2)
   h = 2 / nx
-  model = CartesianDiscreteModel((0, 2, 0, 1), (nx, ny))
-  labels = get_face_labeling(model)
-  add_tag_from_vertex_filter!(labels, "clamp", model, x -> x[1] < 1e-9)
-  add_tag_from_vertex_filter!(labels, "load", model, x -> x[1] > 2 - 1e-9 && abs(x[2] - 0.5) <= 0.1 + 1e-9)
-  Ω = Triangulation(model)
+  (; model, Ω, dΓ, bc) = compliance_geometry(:cantilever, nx, ny)        # the cantilever of the bank (its geometry)
   dΩ = Measure(Ω, 4)
-  dΓ = Measure(BoundaryTriangulation(model; tags = "load"), 2)
-  bc = BoundaryConditions(BoundaryCondition("clamp", VectorValue(0.0, 0.0)))
   V = TestFESpace(Ω, ReferenceFE(lagrangian, VectorValue{2,Float64}, 1), bc; conformity = :H1)
   U = TrialFESpace(V, bc, 1.0)
   Vφ = TestFESpace(model, ReferenceFE(lagrangian, Float64, 1); conformity = :H1)
@@ -351,7 +351,8 @@ function build_cantilever_dw(; nx = 200, ny = nx ÷ 2)
   V0 = FESpace(model, ReferenceFE(lagrangian, Float64, 0); conformity = :L2)
   cells = () -> (HyperShape.update_fields!(θ, problem.ctx); collect(assemble_vector(v -> ∫(θ.χ * v)dΩ, V0)) ./ (h * h))
   jbin = binary_evaluator((Eh, u, v) -> ∫(Eh * (ε(v) ⊙ (σ ∘ ε(u))))dΩ, v -> ∫(t ⋅ v)dΓ, U, V, V0; Emin = 1e-5)
-  (; problem, C, Vol, z, θ, dΩ, cells, jbin, monitors = (;), nx, ny, n = (nx, ny), hcell = (h, 1 / ny), vf = 0.5)
+  (; problem, C, Vol, z, θ, dΩ, cells, jbin, monitors = (;), nx, ny, n = (nx, ny), hcell = (h, 1 / ny), vf = 0.5,
+     dofs = num_free_dofs(U))
 end
 
 """
@@ -439,31 +440,32 @@ function compliance_geometry(problem, nx, ny)
 end
 
 """
-    build_compliance(; problem, design, nx, ny, order = 0, rmin = 0.06, Emin = 1e-3, init = nothing,
-                     volume_scale = nothing)
+    design_block(model, design; vf, order = nothing, rmin = nothing, Emin, init = nothing, volume_scale = nothing)
 
-A compliance benchmark (`compliance_geometry(problem, nx, ny)`) with one block of design variables, built without
-optimising (`run_case(b, method)` optimises it):
-- `design = :density`: a density (P0 with `order = 0`, P1 with `order = 1`) in [0, 1], the Helmholtz filter of radius
-  `rmin` (domain units), SIMP `E = Emin + (1 − Emin) ρ³`; for `DensityMethod(OC())` and `DensityMethod(SiMPL())`.
+A block of design variables on `model` with its material law and its volume constraint, independent of the physics:
+- `design = :density`: a density (P0 with `order = 0`, the default, P1 with `order = 1`) in [0, 1], the Helmholtz
+  filter of radius `rmin` (domain units, required), SIMP `E = Emin + (1 − Emin) ρ³`; for `DensityMethod(OC())` and
+  `DensityMethod(SiMPL())`.
 - `design = :levelset`: a level set φ ∈ [−1, 1] (P1, solid start) read through `Ersatz()`, `E = Emin + (1 − Emin) χ`;
   for `ReactionDiffusion` (the reaction–diffusion level set).
 - `design = :rd_density`: a density φ ∈ [0, 1] (P1, start `init`, default the volume fraction) read as it is, SIMP;
   for `ReactionDiffusion` (the reaction–diffusion density).
-`volume_scale`: the scale of the `Volume` (default: its own, the target volume). Returns the problem and its
-evaluators: `problem`, `C`, `Vol`, `θ`, `dΩ`, `cells()` (the cell means of the physical field at the current
-design), `jbin` (`J_bin`, measures.jl), `monitors` (the grey of the physical field), `n`, `hcell`, `vf`, the geometry.
+`order` and `rmin` are only for `:density` (an error elsewhere: they would be ignored). `volume_scale`: the scale of
+the `Volume` (default: its own, the target volume `vf |Ω|`). Returns `z`, `θ`, `dΩ` (the measure of the weak forms),
+`E`, `dE` (the law of the material `θ.χ` and its derivative), `Vol` and `vscale`.
 """
-function build_compliance(; problem, design, nx, ny, order = 0, rmin = 0.06, Emin = 1e-3, init = nothing,
-                          volume_scale = nothing)
-  g = compliance_geometry(problem, nx, ny)
-  (; model, Ω, bc, dΓ, t, λ, μ, vf) = g
+function design_block(model, design; vf, order = nothing, rmin = nothing, Emin, init = nothing, volume_scale = nothing)
+  Ω = Triangulation(model)
+  design === :density || (order === nothing && rmin === nothing) ||
+    throw(ArgumentError("design_block: order and rmin are only for design = :density (got design = $design)"))
   vkw = volume_scale === nothing ? (;) : (; scale = volume_scale)
+  simp = (ρ -> Emin + ρ^3 * (1 - Emin)), (ρ -> 3ρ^2 * (1 - Emin))
   if design === :density
+    rmin === nothing && throw(ArgumentError("design_block: design = :density needs the filter radius rmin"))
     dΩ = Measure(Ω, 2)
-    z, x, θ = single_field_design(:χ, design_space(model, order); bounds = (0.0, 1.0), init = something(init, vf),
-                                  map = HelmholtzFilter(dΩ; rmin, ls = LUSolver()))
-    E, dE = (ρ -> Emin + ρ^3 * (1 - Emin)), (ρ -> 3ρ^2 * (1 - Emin))
+    z, x, θ = single_field_design(:χ, design_space(model, something(order, 0)); bounds = (0.0, 1.0),
+                                  init = something(init, vf), map = HelmholtzFilter(dΩ; rmin, ls = LUSolver()))
+    E, dE = simp
     Vol = Volume(θ, dΩ; max_fraction = vf, vkw...)
   elseif design === :levelset
     z = OptVariables(φ = FieldVariable(design_space(model, 1); bounds = (-1.0, 1.0), init = something(init, 1.0)))
@@ -476,11 +478,29 @@ function build_compliance(; problem, design, nx, ny, order = 0, rmin = 0.06, Emi
     z = OptVariables(φ = FieldVariable(design_space(model, 1); bounds = (0.0, 1.0), init = something(init, vf)))
     θ = PhysicalFields(DesignFields(z); χ = :φ)
     dΩ = Measure(Ω, 4)
-    E, dE = (ρ -> Emin + ρ^3 * (1 - Emin)), (ρ -> 3ρ^2 * (1 - Emin))
+    E, dE = simp
     Vol = Volume(θ, dΩ; max_fraction = vf, vkw...)
   else
-    throw(ArgumentError("build_compliance: design must be :density, :levelset or :rd_density, got $design"))
+    throw(ArgumentError("design_block: design must be :density, :levelset or :rd_density, got $design"))
   end
+  vscale = volume_scale === nothing ? vf * sum(∫(1.0)Measure(Ω, 2)) : Float64(volume_scale)
+  (; z, θ, dΩ, E, dE, Vol, vscale)
+end
+
+"""
+    build_compliance(; problem, design, nx, ny, Emin = 1e-3, design_kwargs...)
+
+A compliance benchmark: the geometry, supports and load of `compliance_geometry(problem, nx, ny)`, plane elasticity
+with `E = 1` in the solid, and the block of design variables `design_block(model, design; Emin, design_kwargs...)`
+(`order`, `rmin`, `init`, `volume_scale`), built without optimising (`run_case(b, method)` optimises it). Returns the
+keys common to every `build_*` (`problem`, `C`, `Vol`, `z`, `θ`, `dΩ`, `cells()`: the cell means of the physical
+field at the current design, `jbin`: `J_bin` of a design given by its cells, measures.jl, `monitors`: the grey of the
+physical field, `n`, `hcell`, `vf`, `dofs`) and the geometry, `kind`, `design` and `vscale`.
+"""
+function build_compliance(; problem, design, nx, ny, Emin = 1e-3, design_kwargs...)
+  g = compliance_geometry(problem, nx, ny)
+  (; model, Ω, bc, dΓ, t, λ, μ, vf) = g
+  (; z, θ, dΩ, E, dE, Vol, vscale) = design_block(model, design; vf, Emin, design_kwargs...)
   σ = e -> λ * tr(e) * one(e) + 2μ * e
   V = TestFESpace(Ω, ReferenceFE(lagrangian, VectorValue{2,Float64}, 1), bc; conformity = :H1)
   U = TrialFESpace(V, bc, 1.0)
@@ -496,7 +516,6 @@ function build_compliance(; problem, design, nx, ny, order = 0, rmin = 0.06, Emi
   # the cell means of the physical field at the current design (the volume refreshes the fields: public API)
   cells = () -> (functional_value(Vol, prob.ctx); collect(assemble_vector(v -> ∫(θ.χ * v)dΩ4, V0)) ./ prod(hcell))
   jbin = binary_evaluator((Eh, u, v) -> ∫(Eh * (ε(v) ⊙ (σ ∘ ε(u))))dΩ2, l, U, V, V0; Emin)
-  vscale = volume_scale === nothing ? vf * prod(g.L) : Float64(volume_scale)
   (; g..., problem = prob, C, Vol, z, θ, dΩ, cells, jbin, monitors = (grey = Grey(θ, dΩ),), hcell, kind = problem,
      design, vscale, dofs = num_free_dofs(U))
 end
@@ -521,3 +540,33 @@ const BENCH_METHODS = (
 
 "the entry of `BENCH_METHODS` whose name starts with `name`"
 bench_method(name) = only(m for m in BENCH_METHODS if startswith(m[1], name))
+
+"""
+    bench_case(problem, entry; nx, ny, rmin, Emin = 1e-3)
+
+`build_compliance` for an entry `(name, design, method)` of `BENCH_METHODS`: the filter radius `rmin` goes only to
+the density designs (the other blocks have no filter).
+"""
+bench_case(problem, entry; nx, ny, rmin, Emin = 1e-3) =
+  build_compliance(; problem, nx, ny, Emin, entry[2]..., (entry[2].design === :density ? (; rmin) : (;))...)
+
+"""
+    mesh_comparison(runs, vf; min_area)
+
+The designs of a mesh study (`runs`: the runs of `build_compliance` on nested meshes, coarse to fine, each a refinement
+by 2 of the previous one) compared on the finest mesh: each design is read as 0/1 keeping the volume
+(`volume_threshold`), prolonged exactly to the finest mesh (`prolong`) and evaluated there. Returns, per run, the 0/1
+design, `J_bin` on its own mesh and on the finest one, the fraction of cells of the finest mesh whose phase differs
+from the finest design and the interior holes of at least the physical area `min_area`.
+"""
+function mesh_comparison(runs, vf; min_area)
+  fine = runs[end]
+  m = length(runs)
+  map(enumerate(runs)) do (k, c)
+    B = reshape(volume_threshold(c.cells, vf), c.n)
+    Bf = prolong(B, 2^(m - k))
+    (; B, J_own = c.jbin(vec(B)), J_fine = fine.jbin(vec(Bf)),
+       phase_change = phase_change(Bf, volume_threshold(fine.cells, vf)),
+       holes = interior_holes(B; min_cells = min_hole_cells(min_area, c.hcell)))
+  end
+end

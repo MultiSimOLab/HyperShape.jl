@@ -1,9 +1,13 @@
 # The first stage (loop 1) of the half MBB beam of Kim, Kim, Choi and Yoon (2020), FreeFEM++ code for reaction–
 # diffusion equation–based topology optimization (Struct. Multidiscip. Optim. 62:439–455), with the reaction–diffusion
 # density and the settings of the paper (KIM2020, common/presets.jl: Δt = 0.1, the L² normalisation, consistent mass,
-# every constraint in the augmented Lagrangian with their penalty rule, q₀ = 0, r₀ = 0.2, γ = 1.025).
+# every constraint in the augmented Lagrangian, q₀ = 0, r₀ = 0.2, γ = 1.025). One difference in the penalty: their
+# code multiplies r by γ at every iteration without bound (r ≈ 5.2 at iteration 132), Bertsekas(…) grows it only while
+# the constraint is violated, up to μmax = 2 (the cap does not act: a run with μmax = 1e6 gives the same iterates);
+# no measurable effect here.
 #
-#   the paper (appendix, Listings 4 and 5, section 4.3): (0, 3)×(0, 1), plane strain, E₀ = 2e11, ν = 0.33, p = 3,
+#   the paper (appendix, Listings 4 and 5, section 4.3): (0, 3)×(0, 1), plane strain, E₀ = 2e11, ν = 0.33 (the listing,
+#     which produced Table 4; their Table 1 says 0.3), p = 3,
 #     u₁ = 0 on the left side, u₂ = 0 on the bottom for x ≥ L − L/160, f = (0, −1e4) on the top for x ≤ L/160, φ₀ = 0.5,
 #     volume 0.45, κ = 1e-3 |Ω|, Δt = 0.1, the stop of loop 1 max|Δφ| ≤ 0.01; φ in P2 and u in P1 on 9 472 unstructured
 #     triangles. Table 4 (half-MBB, loop 1): 132 iterations, compliance 3.49e-5, grey 18.68 %.
@@ -32,7 +36,7 @@ kim_case(nx, ny) = build_compliance(; problem = :kim2020, design = :rd_density, 
 kim_method() = ReactionDiffusion(; τ = 1e-3, KIM2020...)
 const KIM_STOP = StopCriteria(change_tol = 0.01)
 
-run_case(kim_case(160, 53), kim_method(); maxiter = 2, stop = nothing)      # compile (the times exclude it)
+run_case(kim_case(160, 53), kim_method(); maxiter = 400, stop = KIM_STOP)   # compile: a whole run (the times exclude it)
 
 ok = true
 rows = Any[reference_row("MBB Kim 2020", "Kim et al. (2020), table 4, loop 1: φ P2, 9 472 triangles (published: 3.49e-5 in their units, grey of the field 18.68 %)";
@@ -43,7 +47,7 @@ for (nx, ny) in ((160, 53), (320, 106))
   c = run_case(kim_case(nx, ny), kim_method(); maxiter = 400, stop = KIM_STOP)
   g = c.result.history.monitors.grey[end]
   r = report_row("MBB Kim 2020 $(nx)×$(ny)", @sprintf("reaction–diffusion density, KIM2020, φ P1, change_tol = 0.01 (grey of the field %.2f %%)", 100g),
-                 c; ref = KIM_J / UNITS, V = volume_fraction(c))
+                 c; ref = KIM_J / UNITS, V = volume_fraction(c), binary = volume_threshold(c.cells, 0.45))
   push!(rows, r)
   push!(runs, (nx, ny, c))
   @printf("| %d × %d | %.4g | %+.2f %% | %d (%s, %s) | %.2f %% | %.4f | %.1f s |\n", nx, ny, UNITS * r.J, 100 * r.vs_ref,
@@ -66,12 +70,13 @@ for (k, (nx, ny, c)) in enumerate(runs)
 end
 xmax = max(KIM_IT, maximum(c.result.iterations for (_, _, c) in runs)) + 5
 nx, ny, c = runs[1]
-design_figure(fig; stack = true, cell = 3, xmax, xticks = (1, 50, 100, KIM_IT), ystep = 0.5, yfrom = 20,
+design_figure(fig; stack = true, cell = 3, xmax, xticks = (1, 50, 100, KIM_IT), ystep = 0.5, yfrom = 1,
   ylabel = "compliance (their units, × 1e-5)", xlabel = "iteration", legend_below = true,
-  designs = [(reshape(c.cells .>= 0.5, nx, ny), ("HyperShape, reaction–diffusion density, $(nx) × $(ny): $(c.result.iterations) it.",
-              @sprintf("J = %.4g (%+.2f %% against 3.49e-5), grey %.2f %%", UNITS * c.result.objective,
-                       100 * (UNITS * c.result.objective / KIM_J - 1), 100 * c.result.history.monitors.grey[end])))],
+  designs = [(reshape(volume_threshold(c.cells, 0.45), nx, ny), ("HyperShape, reaction–diffusion density, $(nx) × $(ny): $(c.result.iterations) it.",
+              @sprintf("J = %.4g (%+.2f %% against 3.49e-5), J_bin = %.4g (0/1 keeping the volume), grey %.2f %%",
+                       UNITS * c.result.objective, 100 * (UNITS * c.result.objective / KIM_J - 1),
+                       UNITS * c.jbin(volume_threshold(c.cells, 0.45)), 100 * c.result.history.monitors.grey[end])))],
   curves, vlines = [(KIM_IT, "black")],
-  note = "dashed: Kim et al. (2020), table 4, loop 1; the design read as 0/1 (cell mean ≥ ½)")
+  note = "dashed: Kim et al. (2020), table 4, loop 1; whole histories; design 0/1 keeping the volume 0.45")
 println("figure: ", fig)
 finish(ok, "J within 5 % of 3.49e-5 on 160 × 53 and 320 × 106; converged; volume 0.45 ± 1e-3")
