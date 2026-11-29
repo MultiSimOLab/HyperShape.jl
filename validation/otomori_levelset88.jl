@@ -8,7 +8,7 @@
 #     Δt = 0.1, consistent mass, φ = 0 on the boundary (phi_bc = :zero_boundary), void weight 1e-4 of the sensitivity,
 #     a volume going down over 100 iterations (max_step = 0.5/100 = 0.005 of |D|), at most 200 iterations;
 #   HyperShape instead of levelset88: Ersatz() (cut cells) instead of a binary element, the exact derivative of the
-#     compliance weighted by the material (:physical) instead of the topological derivative of the spherical hole, the
+#     compliance weighted by the material (deduced from Ersatz() in the chain) instead of the topological derivative of the spherical hole, the
 #     exact multiplier of the volume (ExactVolume) instead of their exponential rule, L1Mean() and the default stop of
 #     ReactionDiffusion instead of their criterion.
 #
@@ -177,7 +177,7 @@ case = "cantilever levelset88 80×64"
 rows = [reference_row(case, "levelset88 in Octave 9.1, stop of Otomori (reference; its elements: mean nodal φ > 0)"; J = Js,
                       cells = vec(Float64.(ref.str)), n = (NX, NY), hcell = (1.0, 1.0), J_bin = Jcheck, V = ref.V[ref.stop],
                       iterations = ref.stop),
-        report_row(case, "RD V1, Ersatz(), :physical, phi_bc = :zero_boundary",
+        report_row(case, "reaction–diffusion level set, Ersatz(), phi_bc = :zero_boundary",
                    (; result = r, time = hs.time, cells = hs.χc, n = (NX, NY), hcell = (1.0, 1.0), vf = VMAX,
                       jbin = hs.Jbin); ref = Js, basis = :J_bin)]
 write_report("otomori_levelset88", rows; title = "Cantilever of levelset88 (Otomori et al. 2015), 80 × 64", dir = OUTDIR)

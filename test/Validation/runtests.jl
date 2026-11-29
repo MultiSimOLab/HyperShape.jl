@@ -1,6 +1,7 @@
 # Fast validation cases (the long ones are in validation/, outside CI): linear elasticity, the MBB beam of top88
 # (the compliances published in Andreassen et al. 2011 and the design of top88.m run in Octave, validation/data/top88);
-# Taylor tests of elasticity in 2D and 3D; a small 3D cantilever; the helpers of validation/common and run_all.jl.
+# Taylor tests of elasticity in 2D and 3D; a small 3D cantilever; the helpers of validation/common and run_all.jl; the
+# benchmarks (their helpers, short runs checked by invariants and rules, Kim et al. 2020 against the paper).
 using Test
 isdefined(@__MODULE__, :report_row) || include(joinpath(@__DIR__, "..", "..", "validation", "common", "common.jl"))
 isdefined(@__MODULE__, :run_all) || include(joinpath(@__DIR__, "..", "..", "validation", "run_all.jl"))
@@ -11,7 +12,7 @@ isdefined(@__MODULE__, :run_all) || include(joinpath(@__DIR__, "..", "..", "vali
     ref = top88_reference(60, 20)
     @test ref.iterations == 144 && length(ref.xPhys) == 1200
     @test sum(ref.xPhys) / 1200 ≈ 0.5 atol = 1e-5
-    c = mbb(; case = :top88, nx = 60, ny = 20, vf = 0.5, rmin = 2.4, Emin = 1e-9, maxiter = 1, stop = nothing)
+    c = build_mbb(; case = :top88, nx = 60, ny = 20, vf = 0.5, rmin = 2.4, Emin = 1e-9)     # the evaluators, no optimisation
     # the final design of top88 evaluated here: 233.7132006834 with the finite elements of top88 (measured with a
     # plain-Julia transcription of them, 2026-11-27); top88 prints 233.71457 for the design before its last update
     @test c.jdens(ref.xPhys) ≈ 233.7132006834 rtol = 1e-9
@@ -160,6 +161,107 @@ isdefined(@__MODULE__, :run_all) || include(joinpath(@__DIR__, "..", "..", "vali
     @test all("line $i" in log for i in 1:50) && "end" in log && any(occursin("to stderr", l) for l in log)   # nothing overwritten
     @test readlines(joinpath(out, "report.csv")) == ["case", "x"] && occursin("Failed: bad", read(joinpath(out, "report.md"), String))
     @test_throws ArgumentError run_all(["good", "nope"]; dir = out, scripts, project = scripts, known = ["good", "bad"], io = devnull)
+  end
+
+  # The benchmarks of validation/ (mbb_methods.jl, mbb_kim2020.jl, mesh_study.jl): their helpers without optimising,
+  # and short runs on meshes that resolve the lengths (rmin = 0.06 is 2.4 cells of 120 × 40), checked by invariants and
+  # by the rules of the bank, not by values of one machine (the trajectories change with the platform). Kim et al.
+  # (2020) is checked against the published value (5 %).
+  KEYS = (:problem, :C, :Vol, :z, :θ, :dΩ, :cells, :jbin, :monitors, :n, :hcell, :vf, :dofs)
+  @testset "Benchmark helpers: build without optimising, the load on a physical width, measures" begin
+    b = build_compliance(; problem = :mbb, design = :density, nx = 40, ny = 10, rmin = 0.06)
+    @test b.n == (40, 10) && b.hcell == (0.075, 0.1) && b.vf == 0.5 && b.vscale ≈ 1.5
+    @test length(b.cells()) == 400 && all(≈(0.5), b.cells())                # the uniform start, not optimised
+    @test b.jbin(trues(400)) < b.jbin(falses(400))
+    bl = build_compliance(; problem = :mbb, design = :levelset, nx = 40, ny = 10)
+    @test all(≈(1.0), bl.cells())                                           # the solid start through Ersatz()
+    br = build_compliance(; problem = :kim2020, design = :rd_density, nx = 160, ny = 53, Emin = 1e-9, init = 0.5,
+                          volume_scale = 3.0)
+    @test all(≈(0.5), br.cells()) && br.vscale == 3.0 && br.vf == 0.45 && br.w ≈ 3 / 160
+    @test volume_fraction((; vf = 0.45, vscale = 3.0, L = (3.0, 1.0), result = (; history = (; constraints = (; volume = [0.01]))))) ≈ 0.46
+    @test volume_fraction((; vf = 0.5, vscale = 1.5, L = (3.0, 1.0), result = (; history = (; constraints = (; volume = [-0.02]))))) ≈ 0.49
+    # every build_* has the same keys
+    for c in (b, bl, br, build_mbb(; case = :top88, nx = 12, ny = 4, vf = 0.5, rmin = 1.5, Emin = 1e-9),
+              build_cantilever3d(; n = (4, 2, 2)), build_bridge(; nx = 40), build_cantilever_dw(; nx = 40))
+      @test all(k -> haskey(c, k), KEYS)
+      @test length(c.cells()) == prod(c.n)
+    end
+    @test all(≈(0.3), build_cantilever3d(; n = (4, 2, 2)).cells())
+    # loads on widths that are not multiples of the cell size, and arguments that a block would ignore: errors
+    @test_throws ArgumentError build_compliance(; problem = :mbb, design = :density, nx = 60, ny = 20, rmin = 0.06)   # 1.5 cells
+    @test_throws ArgumentError build_compliance(; problem = :kim2020, design = :rd_density, nx = 100, ny = 33)
+    @test_throws ArgumentError build_compliance(; problem = :cantilever, design = :levelset, nx = 40, ny = 12)       # 0.4 is 4.8 cells
+    @test_throws ArgumentError build_compliance(; problem = :beam, design = :density, nx = 40, ny = 10, rmin = 0.06)
+    @test_throws ArgumentError build_compliance(; problem = :mbb, design = :p0, nx = 40, ny = 10)
+    @test_throws ArgumentError build_compliance(; problem = :mbb, design = :density, nx = 40, ny = 10)             # no rmin
+    @test_throws ArgumentError build_compliance(; problem = :mbb, design = :levelset, nx = 40, ny = 10, rmin = 0.06)
+    @test_throws ArgumentError build_compliance(; problem = :mbb, design = :rd_density, nx = 40, ny = 10, order = 1)
+    @test bench_method("density SiMPL, P0")[2] == (; design = :density, order = 0)
+    @test bench_case(:mbb, bench_method("reaction–diffusion level set"); nx = 40, ny = 10, rmin = 0.06).design === :levelset
+    # binarisation keeping the volume, prolongation, phase change, holes of a physical size
+    @test volume_threshold([0.1, 0.9, 0.5, 0.7], 0.5) == [false, true, false, true]
+    @test count(volume_threshold(collect(range(0, 1; length = 101)), 0.3)) == 30
+    @test prolong([true false; false true], 2) == [true true false false; true true false false; false false true true; false false true true]
+    @test size(prolong(trues(2, 1), 2)) == (4, 2)
+    @test phase_change([true, false, true, true], [true, true, true, false]) == 0.5
+    @test min_hole_cells(π * 0.03^2, (0.0125, 0.0125)) == 19 && min_hole_cells(1e-9, (0.1, 0.1)) == 1
+    # mesh_comparison on two nested meshes: the same design gives the same J_bin on the fine mesh and no phase change
+    jb = B -> count(B) / length(B) + B[1]
+    c1 = (; cells = [0.9, 0.2, 0.8, 0.1], n = (2, 2), hcell = (1.0, 1.0), jbin = jb)
+    c2 = (; cells = vec(prolong(reshape([0.9, 0.2, 0.8, 0.1], 2, 2), 2)), n = (4, 4), hcell = (0.5, 0.5), jbin = jb)
+    m = mesh_comparison([c1, c2], 0.5; min_area = 0.1)
+    @test m[1].J_fine == m[2].J_fine && m[1].phase_change == 0 && m[2].phase_change == 0 && vec(m[1].B) == [true, false, true, false]
+    # design_figure: legend under the plot and ticks that are not integers
+    f = joinpath(mktempdir(), "k.svg")
+    design_figure(f; designs = [(trues(3, 2), ("a", "b"))],
+                  curves = [(; x = 1:3, y = [3.2, 3.6, 3.4], color = "black", dash = nothing, label = "one")],
+                  ylabel = "J", xlabel = "it", xmax = 3, xticks = (1, 3), ystep = 0.5, legend_below = true, note = "n")
+    svg = read(f, String)
+    @test occursin(">3.5</text>", svg) && occursin(">one</text>", svg) && count("<polyline", svg) == 1
+    # the three scripts of the benchmarks parse (they run in validation/run_all.jl, outside CI)
+    for script in ("mbb_methods.jl", "mbb_kim2020.jl", "mesh_study.jl")
+      ex = Meta.parseall(read(joinpath(@__DIR__, "..", "..", "validation", script), String))
+      @test !any(e -> e isa Expr && e.head in (:error, :incomplete), ex.args)
+    end
+  end
+
+  @testset "Six methods of BENCH_METHODS: build and two iterations (MBB 40×10)" begin
+    for entry in BENCH_METHODS
+      b = bench_case(:mbb, entry; nx = 40, ny = 10, rmin = 0.06)
+      c = run_case(b, entry[3](b, 2e-4); maxiter = 2, stop = nothing)
+      @test c.result.iterations == 2 && isfinite(c.result.objective) && length(c.cells) == 400
+    end
+  end
+
+  @testset "MBB 120×40, one method per block of variables; mesh comparison with 240×80" begin
+    runs = Dict(entry[1] => run_case(b, entry[3](b, 2e-4); maxiter = 400)
+                for entry in (bench_method("density SiMPL, P0"), bench_method("reaction–diffusion level set"),
+                              bench_method("reaction–diffusion density"))
+                for b in (bench_case(:mbb, entry; nx = 120, ny = 40, rmin = 0.06),))
+    Jb = Dict(k => c.jbin(volume_threshold(c.cells, 0.5)) for (k, c) in runs)
+    J0 = Jb["density SiMPL, P0"]
+    for (name, c) in runs
+      @test c.result.status === :converged
+      @test volume_fraction(c) ≈ 0.5 atol = 1e-3
+      @test Jb[name] ≈ J0 rtol = 0.05                           # the rule between methods (a sanity check)
+      @test count(volume_threshold(c.cells, 0.5)) == 2400       # the volume kept
+    end
+    entry = bench_method("density SiMPL, P0")
+    b2 = bench_case(:mbb, entry; nx = 240, ny = 80, rmin = 0.06)
+    c2 = run_case(b2, entry[3](b2, 2e-4); maxiter = 400)
+    m = mesh_comparison([runs["density SiMPL, P0"], c2], 0.5; min_area = π * 0.03^2)
+    @test m[1].J_fine ≈ m[2].J_fine rtol = 0.05
+    @test m[1].phase_change < 0.1 && m[2].phase_change == 0
+    @test m[2].J_fine == m[2].J_own                             # the finest design on its own mesh
+  end
+
+  @testset "Kim et al. (2020), half MBB, loop 1, 160×53 (mbb_kim2020.jl)" begin
+    b = build_compliance(; problem = :kim2020, design = :rd_density, nx = 160, ny = 53, Emin = 1e-9, init = 0.5,
+                         volume_scale = 3.0)
+    c = run_case(b, ReactionDiffusion(; τ = 1e-3, KIM2020...); maxiter = 400, stop = StopCriteria(change_tol = 0.01))
+    @test c.result.status === :converged && 100 <= c.result.iterations <= 160
+    @test volume_fraction(c) ≈ 0.45 atol = 1e-3
+    @test 5e-4 * c.result.objective ≈ 3.49e-5 rtol = 0.05     # table 4 of the paper, in its units (f²/E₀ = 5e-4)
   end
 
   @testset "3D cantilever 8×4×4" begin

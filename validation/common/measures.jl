@@ -95,3 +95,38 @@ function interior_holes(χ::AbstractArray; min_cells = 1)
   end
   n
 end
+
+"""
+    volume_threshold(χ, vf)
+
+The 0/1 design that keeps the target volume: `true` (solid) on the `round(vf · n)` cells with the largest values of
+`χ` (ties in the order of the cells), `false` elsewhere. With uniform cells its fraction of solid cells is `vf` up to
+one cell. The binarisation of the comparisons between methods and between meshes (the threshold ½ does not keep the
+volume: a method with more grey material gets more or less solid); the comparisons with top88 keep the threshold ½.
+"""
+function volume_threshold(χ, vf)
+  c = vec(χ)
+  n = round(Int, vf * length(c))
+  s = falses(length(c))
+  s[sortperm(c; rev = true)[1:n]] .= true
+  s
+end
+
+"""
+    prolong(A, k)
+
+A 0/1 design `A` (an array of cells, x first) on the mesh refined `k` times in each direction (nested Cartesian
+meshes): each cell becomes `k^d` cells of the same phase. Exact: the design is the same set.
+"""
+prolong(A::AbstractArray, k::Integer) = repeat(A, inner = ntuple(_ -> k, ndims(A)))
+
+"the fraction of cells of two 0/1 designs on the same mesh whose phase differs"
+phase_change(A, B) = count(map(_solid, vec(A)) .!= map(_solid, vec(B))) / length(A)
+
+"""
+    min_hole_cells(area, hcell)
+
+The number of cells of a hole of physical area `area` (domain units) on cells of size `hcell`, at least 1: the
+`min_cells` of `interior_holes` that counts the same holes on every mesh.
+"""
+min_hole_cells(area, hcell) = max(1, ceil(Int, area / prod(hcell) - 1e-9))

@@ -4,7 +4,9 @@ Linear validation of phase 0: compliance minimisation with SIMP (p = 3), a Helmh
 the physical density, against published values and codes. The scripts are in the folder `validation/` of the repository; the
 fast cases run in the test suite. Measured on an Apple M5 Max, Julia 1.13.0, 4 threads, `LUSolver`. Each script
 also writes the fixed report table of its runs (`J_bin`, volumes, grey, perimeter, holes, solves, time); those tables,
-the meaning of their columns and the rule for comparing methods are on the [Benchmarks](benchmarks.md) page.
+the meaning of their columns and the rule for comparing methods are on the [Benchmarks](benchmarks.md) page. The MBB beam
+with every method, the first stage of Kim et al. (2020) and the mesh study with physical parameters are discussed
+there.
 
 ## MBB beam against top88
 
@@ -171,7 +173,7 @@ mesh), from `hole_seed` (`:hex`, radius 0.1, spacing 0.4) and the default stop (
 | 200 × 100 | 5 × 5 | 2.4933 | 74 / 75 | 8 | 7.4 s |
 | 400 × 200 | 20 × 1.25 | 2.4255 | 95 / 100 | 14 | 47.6 s |
 
-J is within ±2.7 % of the value on 200 × 100 (V1 from a solid start: 2.380–2.384 on the same meshes), but the topology
+J is within ±2.7 % of the value on 200 × 100 (the reaction–diffusion level set from a solid start: 2.380–2.384 on the same meshes), but the topology
 depends on the mesh and on the seed: the double well does not nucleate holes, and the holes of the seed are resolved
 and merged differently on each mesh (6, 8 and 14 interior holes). The substeps grow like `(h₀/h)²`: the pointwise
 reaction needs `√(κ Δt) ≲ 0.7 h`, a limit like a CFL condition (80 substeps on 800 × 400). With κ scaled with `h²`
