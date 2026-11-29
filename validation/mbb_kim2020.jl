@@ -67,7 +67,7 @@ end
 xmax = max(KIM_IT, maximum(c.result.iterations for (_, _, c) in runs)) + 5
 nx, ny, c = runs[1]
 design_figure(fig; stack = true, cell = 3, xmax, xticks = (1, 50, 100, KIM_IT), ystep = 0.5, yfrom = 20,
-  ylabel = "compliance (their units, × 1e-5)", xlabel = "iteration",
+  ylabel = "compliance (their units, × 1e-5)", xlabel = "iteration", legend_below = true,
   designs = [(reshape(c.cells .>= 0.5, nx, ny), ("HyperShape, reaction–diffusion density, $(nx) × $(ny): $(c.result.iterations) it.",
               @sprintf("J = %.4g (%+.2f %% against 3.49e-5), grey %.2f %%", UNITS * c.result.objective,
                        100 * (UNITS * c.result.objective / KIM_J - 1), 100 * c.result.history.monitors.grey[end])))],

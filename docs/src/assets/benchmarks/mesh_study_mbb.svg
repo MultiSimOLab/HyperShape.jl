@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1520" height="480" font-family="sans-serif" font-size="13" shape-rendering="crispEdges">
 <rect width="1520" height="480" fill="white"/>
-<text x="20" y="33">density SiMPL, P0, 120 × 40</text><text x="20" y="49">J_bin = 166.5106 (+0.73 %), 3 holes, 37 it.</text>
+<text x="20" y="33">density SiMPL, P0, 120 × 40</text><text x="20" y="49">J = 185.6, J_bin = 166.5 (+0.73 %), perimeter 12.9, 3 holes, 37 it.</text>
 <rect x="20" y="58" width="480" height="160" fill="none" stroke="#999"/>
 <rect x="20" y="214" width="376" height="4.5" fill="black"/>
 <rect x="476" y="214" width="24" height="4.5" fill="black"/>
@@ -102,7 +102,7 @@
 <rect x="20" y="66" width="348" height="4.5" fill="black"/>
 <rect x="20" y="62" width="344" height="4.5" fill="black"/>
 <rect x="20" y="58" width="336" height="4.5" fill="black"/>
-<text x="520" y="33">density SiMPL, P0, 240 × 80</text><text x="520" y="49">J_bin = 165.5706 (+0.17 %), 5 holes, 43 it.</text>
+<text x="520" y="33">density SiMPL, P0, 240 × 80</text><text x="520" y="49">J = 185.2, J_bin = 165.6 (+0.17 %), perimeter 14.7, 5 holes, 43 it.</text>
 <rect x="520" y="58" width="480" height="160" fill="none" stroke="#999"/>
 <rect x="520" y="216" width="394" height="2.5" fill="black"/>
 <rect x="974" y="216" width="26" height="2.5" fill="black"/>
@@ -352,7 +352,7 @@
 <rect x="520" y="62" width="338" height="2.5" fill="black"/>
 <rect x="520" y="60" width="334" height="2.5" fill="black"/>
 <rect x="520" y="58" width="330" height="2.5" fill="black"/>
-<text x="1020" y="33">density SiMPL, P0, 480 × 160 (reference)</text><text x="1020" y="49">J_bin = 165.2976 (+0.00 %), 5 holes, 47 it.</text>
+<text x="1020" y="33">density SiMPL, P0, 480 × 160 (reference)</text><text x="1020" y="49">J = 185.4, J_bin = 165.3 (+0.00 %), perimeter 14.9, 5 holes, 47 it.</text>
 <rect x="1020" y="58" width="480" height="160" fill="none" stroke="#999"/>
 <rect x="1020" y="217" width="394" height="1.5" fill="black"/>
 <rect x="1475" y="217" width="25" height="1.5" fill="black"/>
@@ -851,7 +851,7 @@
 <rect x="1020" y="60" width="332" height="1.5" fill="black"/>
 <rect x="1020" y="59" width="331" height="1.5" fill="black"/>
 <rect x="1020" y="58" width="330" height="1.5" fill="black"/>
-<text x="20" y="253">reaction–diffusion level set, Ersatz(), 120 × 40</text><text x="20" y="269">J_bin = 167.4008 (+3.38 %), 5 holes, 74 it.</text>
+<text x="20" y="253">reaction–diffusion level set, Ersatz(), 120 × 40</text><text x="20" y="269">J = 161.4, J_bin = 167.4 (+3.38 %), perimeter 15.5, 5 holes, 74 it.</text>
 <rect x="20" y="278" width="480" height="160" fill="none" stroke="#999"/>
 <rect x="20" y="434" width="480" height="4.5" fill="black"/>
 <rect x="20" y="430" width="480" height="4.5" fill="black"/>
@@ -985,7 +985,7 @@
 <rect x="20" y="286" width="348" height="4.5" fill="black"/>
 <rect x="20" y="282" width="324" height="4.5" fill="black"/>
 <rect x="20" y="278" width="308" height="4.5" fill="black"/>
-<text x="520" y="253">reaction–diffusion level set, Ersatz(), 240 × 80</text><text x="520" y="269">J_bin = 162.1971 (+0.17 %), 7 holes, 67 it.</text>
+<text x="520" y="253">reaction–diffusion level set, Ersatz(), 240 × 80</text><text x="520" y="269">J = 160.4, J_bin = 162.2 (+0.17 %), perimeter 17.7, 7 holes, 67 it.</text>
 <rect x="520" y="278" width="480" height="160" fill="none" stroke="#999"/>
 <rect x="520" y="436" width="480" height="2.5" fill="black"/>
 <rect x="520" y="434" width="480" height="2.5" fill="black"/>
@@ -1290,7 +1290,7 @@
 <rect x="520" y="282" width="288" height="2.5" fill="black"/>
 <rect x="520" y="280" width="282" height="2.5" fill="black"/>
 <rect x="520" y="278" width="280" height="2.5" fill="black"/>
-<text x="1020" y="253">reaction–diffusion level set, Ersatz(), 480 × 160 (reference)</text><text x="1020" y="269">J_bin = 161.9237 (+0.00 %), 7 holes, 69 it.</text>
+<text x="1020" y="253">reaction–diffusion level set, Ersatz(), 480 × 160 (reference)</text><text x="1020" y="269">J = 160.9, J_bin = 161.9 (+0.00 %), perimeter 17.7, 7 holes, 69 it.</text>
 <rect x="1020" y="278" width="480" height="160" fill="none" stroke="#999"/>
 <rect x="1020" y="437" width="480" height="1.5" fill="black"/>
 <rect x="1020" y="436" width="480" height="1.5" fill="black"/>

@@ -62,7 +62,11 @@ measure is `J_bin`, the same problem evaluated with the design read as 0/1 per c
   (top88.m with its convolution density filter, `ft = 2`, against the Helmholtz filter with `r = rmin/(2√3)`;
   levelset88): `J_bin` within **5 %**. On the MBB beam with every method the reference is the run of density SiMPL
   with a P0 design (the method whose published values the bank reproduces; one run rather than the median, so that
-  adding a method does not move the reference);
+  adding a method does not move the reference). Between density and reaction–diffusion methods this rule is a
+  **sanity check**, not a comparison of optima: their regularisations (the filter radius `rmin` against the diffusion
+  `τ`) are different and not calibrated against each other, so the methods solve different regularised problems (the
+  level set with `τ = 2e-4` is allowed more perimeter and ends with more members). The tables give the perimeter of
+  the 0/1 design next to J and `J_bin`;
 - **under refinement**, with the lengths (filter radius, τ), loads and volume in domain units on h, h/2 and h/4: between
   h/2 and h/4, `J_bin` within **1 %**, the same number of interior holes and the iterations within ± 25 % (the run on
   h/4 is the reference of the row).
@@ -165,25 +169,40 @@ Helmholtz filter radius `rmin = 0.06` (density) and the diffusion `τ = 2e-4` (r
 The methods (`BENCH_METHODS` in `validation/common/problems.jl`): density OC and density SiMPL, each with a P0 and a P1
 design (the filtered density, SIMP p = 3, no projection), the reaction–diffusion level set (φ ∈ [−1, 1] read through
 `Ersatz()`, `E = Emin + (1 − Emin) χ`) and the reaction–diffusion density (φ ∈ [0, 1], SIMP); every run with its
-default stop. Rule between methods: `J_bin` within 5 % of density SiMPL, P0. `validation/mbb_methods.jl`.
+default stop. Rule between methods: `J_bin` within 5 % of density SiMPL, P0, a sanity check between methods whose
+regularisations (`rmin` and `τ`) are not calibrated against each other: they do not solve the same regularised
+problem, and the perimeter column shows how much boundary each one is allowed. `validation/mbb_methods.jl`.
 
-Apple M5 Max, 4 threads, Julia 1.13.0 · commit b5210b6+dirty · 2026-11-29 11:24.
+Apple M5 Max, 4 threads, Julia 1.13.0 · commit 3935adb+dirty · 2026-11-29 13:05.
+
+| case | variant | J | J_bin | vs ref (J_bin) | perimeter | holes | iterations |
+|---|---|---|---|---|---|---|---|
+| MBB 240×80 | density OC, P0 | 186.686 | 165.806 | +0.14 % | 15.57 | 6 | 56 |
+| MBB 240×80 | density OC, P1 | 186.707 | 164.12 | -0.88 % | 15.62 | 6 | 74 |
+| MBB 240×80 | density SiMPL, P0 (reference) | 185.212 | 165.571 | +0.00 % | 14.65 | 5 | 43 |
+| MBB 240×80 | density SiMPL, P1 | 185.4 | 164.822 | -0.45 % | 14.5 | 4 | 51 |
+| MBB 240×80 | reaction–diffusion level set, Ersatz() | 160.35 | 162.197 | -2.04 % | 17.68 | 7 | 67 |
+| MBB 240×80 | reaction–diffusion density | 171.255 | 164.032 | -0.93 % | 12.68 | 3 | 151 |
+
+The fixed report table:
 
 | case | variant | J | J_bin | ref | vs ref | V | V_bin | grey | perimeter | holes | iterations | solves state/adjoint/filter/step | time (s) | time ÷ state solves (s) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| MBB 240×80 | density OC, P0 | 186.686 | 165.806 | 165.571 | +0.14 % (J_bin) | 0.5000 | 0.5044 | 0.222 | 15.58 | 6 | 56 (converged, objective_range) | 57/0/113/0 | 8.6 | 0.151 |
-| MBB 240×80 | density OC, P1 | 186.707 | 164.12 | 165.571 | -0.88 % (J_bin) | 0.5000 | 0.5090 | 0.225 | 15.63 | 6 | 74 (converged, objective_range) | 75/0/149/0 | 10.3 | 0.137 |
-| MBB 240×80 | density SiMPL, P0 (reference) | 185.212 | 165.571 | 165.571 | +0.00 % (J_bin) | 0.5000 | 0.5044 | 0.207 | 14.65 | 5 | 43 (converged, objective_range) | 48/0/91/0 | 7.6 | 0.159 |
-| MBB 240×80 | density SiMPL, P1 | 185.4 | 164.822 | 165.571 | -0.45 % (J_bin) | 0.5000 | 0.5058 | 0.209 | 14.5 | 4 | 51 (converged, objective_range) | 56/0/107/0 | 8.8 | 0.157 |
-| MBB 240×80 | reaction–diffusion level set, Ersatz() | 160.35 | 162.197 | 165.571 | -2.04 % (J_bin) | 0.5000 | 0.5008 | 0.040 | 17.68 | 7 | 67 (converged, all) | 68/0/0/67 | 10.9 | 0.16 |
-| MBB 240×80 | reaction–diffusion density | 171.255 | 164.032 | 165.571 | -0.93 % (J_bin) | 0.4999 | 0.5011 | 0.091 | 12.68 | 3 | 151 (converged, all) | 152/0/0/151 | 18.1 | 0.119 |
+| MBB 240×80 | density OC, P0 | 186.686 | 165.806 | 165.571 | +0.14 % (J_bin) | 0.5000 | 0.5044 | 0.222 | 15.58 | 6 | 56 (converged, objective_range) | 57/0/113/0 | 8.3 | 0.146 |
+| MBB 240×80 | density OC, P1 | 186.707 | 164.12 | 165.571 | -0.88 % (J_bin) | 0.5000 | 0.5090 | 0.225 | 15.63 | 6 | 74 (converged, objective_range) | 75/0/149/0 | 10.1 | 0.135 |
+| MBB 240×80 | density SiMPL, P0 (reference) | 185.212 | 165.571 | 165.571 | +0.00 % (J_bin) | 0.5000 | 0.5044 | 0.207 | 14.65 | 5 | 43 (converged, objective_range) | 48/0/91/0 | 7.5 | 0.157 |
+| MBB 240×80 | density SiMPL, P1 | 185.4 | 164.822 | 165.571 | -0.45 % (J_bin) | 0.5000 | 0.5058 | 0.209 | 14.5 | 4 | 51 (converged, objective_range) | 56/0/107/0 | 8.6 | 0.153 |
+| MBB 240×80 | reaction–diffusion level set, Ersatz() | 160.35 | 162.197 | 165.571 | -2.04 % (J_bin) | 0.5000 | 0.5008 | 0.040 | 17.68 | 7 | 67 (converged, all) | 68/0/0/67 | 10.9 | 0.161 |
+| MBB 240×80 | reaction–diffusion density | 171.255 | 164.032 | 165.571 | -0.93 % (J_bin) | 0.4999 | 0.5011 | 0.091 | 12.68 | 3 | 151 (converged, all) | 152/0/0/151 | 17.7 | 0.116 |
 
 ![The six designs of the MBB beam 240 × 80 read as 0/1, the reference (density SiMPL, P0) first](assets/benchmarks/mbb_methods.svg)
 
 The objectives that the methods optimise differ by 16 % (160.4 for the level set with its cut cells to 186.7 for OC
 with its grey material); read as 0/1 the six designs are within 2.2 % (`J_bin` from −2.04 % to +0.14 % of the
-reference): the rule holds with a margin of about 3 points. The level set ends with the most holes (7) and the lowest
-`J_bin`; the reaction–diffusion density needs the most iterations (151).
+reference): the sanity check holds with a margin of about 3 points. The perimeters show the different
+regularisations: 12.7 for the reaction–diffusion density, 14.5–15.6 for the density methods (`rmin = 0.06`), 17.7 for
+the level set (`τ = 2e-4`), which ends with the most holes (7) and the lowest `J_bin`; the reaction–diffusion density
+needs the most iterations (151). Matching the regularisations (calibrating `τ` against `rmin`) is not done here.
 
 ### Half MBB beam of Kim et al. (2020), loop 1
 
@@ -198,13 +217,13 @@ compliance 3.49e-5, grey 18.68 %.** Here: E = 1, f = 1 (their compliance is ours
 Emin = 1e-9 (theirs, 1e-3 Pa, is 5e-15 E₀), `τ = 1e-3`, `StopCriteria(change_tol = 0.01)`. The rule of a published
 value with another discretisation: J within 5 %. `validation/mbb_kim2020.jl`.
 
-Apple M5 Max, 4 threads, Julia 1.13.0 · commit b5210b6+dirty · 2026-11-29 11:25.
+Apple M5 Max, 4 threads, Julia 1.13.0 · commit 3935adb+dirty · 2026-11-29 13:07.
 
 | case | variant | J | J_bin | ref | vs ref | V | V_bin | grey | perimeter | holes | iterations | solves state/adjoint/filter/step | time (s) | time ÷ state solves (s) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | MBB Kim 2020 | Kim et al. (2020), table 4, loop 1: φ P2, 9 472 triangles (published: 3.49e-5 in their units, grey of the field 18.68 %) | 0.0698 | – | – | – | – | – | – | – | – | 132 | – | – | – |
-| MBB Kim 2020 160×53 | reaction–diffusion density, KIM2020, φ P1, change_tol = 0.01 (grey of the field 17.53 %) | 0.0695349 | 0.0620959 | 0.0698 | -0.38 % (J) | 0.4499 | 0.4532 | 0.180 | 11.56 | 2 | 126 (converged, change_tol) | 127/0/0/126 | 7.7 | 0.0609 |
-| MBB Kim 2020 320×106 | reaction–diffusion density, KIM2020, φ P1, change_tol = 0.01 (grey of the field 17.19 %) | 0.0695808 | 0.0621684 | 0.0698 | -0.31 % (J) | 0.4500 | 0.4532 | 0.173 | 11.56 | 2 | 118 (converged, change_tol) | 119/0/0/118 | 20.0 | 0.168 |
+| MBB Kim 2020 160×53 | reaction–diffusion density, KIM2020, φ P1, change_tol = 0.01 (grey of the field 17.53 %) | 0.0695349 | 0.0620959 | 0.0698 | -0.38 % (J) | 0.4499 | 0.4532 | 0.180 | 11.56 | 2 | 126 (converged, change_tol) | 127/0/0/126 | 7.7 | 0.0605 |
+| MBB Kim 2020 320×106 | reaction–diffusion density, KIM2020, φ P1, change_tol = 0.01 (grey of the field 17.19 %) | 0.0695808 | 0.0621684 | 0.0698 | -0.31 % (J) | 0.4500 | 0.4532 | 0.173 | 11.56 | 2 | 118 (converged, change_tol) | 119/0/0/118 | 19.1 | 0.16 |
 
 ![The design on 160 × 53 read as 0/1 and the histories of the compliance against the published value at its iteration](assets/benchmarks/mbb_kim2020.svg)
 
@@ -220,22 +239,39 @@ x = 0 with a unit traction (0, −1) on x = 2, |y − ½| ≤ 0.1 (plane stress,
 `τ = 2e-4`, Emin = 1e-3, loads and volume the same on every mesh. Rule (between h/2 and h/4): `J_bin` within 1 %, the
 same number of holes, iterations within ± 25 %; the run on h/4 is the reference of each row. `validation/mesh_study.jl`.
 
-Apple M5 Max, 4 threads, Julia 1.13.0 · commit b5210b6+dirty · 2026-11-29 11:31.
+Apple M5 Max, 4 threads, Julia 1.13.0 · commit 3935adb+dirty · 2026-11-29 13:12.
+
+| case | variant | J | J_bin | vs ref (J_bin) | perimeter | holes | iterations |
+|---|---|---|---|---|---|---|---|
+| MBB 120×40 | density SiMPL, P0 | 185.607 | 166.511 | +0.73 % | 12.88 | 3 | 37 |
+| MBB 240×80 | density SiMPL, P0 | 185.212 | 165.571 | +0.17 % | 14.65 | 5 | 43 |
+| MBB 480×160 | density SiMPL, P0 (h/4: reference) | 185.444 | 165.298 | +0.00 % | 14.89 | 5 | 47 |
+| MBB 120×40 | reaction–diffusion level set, Ersatz() | 161.394 | 167.401 | +3.38 % | 15.53 | 5 | 74 |
+| MBB 240×80 | reaction–diffusion level set, Ersatz() | 160.35 | 162.197 | +0.17 % | 17.68 | 7 | 67 |
+| MBB 480×160 | reaction–diffusion level set, Ersatz() (h/4: reference) | 160.934 | 161.924 | +0.00 % | 17.71 | 7 | 69 |
+| cantilever 2×1 100×50 | density SiMPL, P0 | 2.70416 | 2.4331 | +1.19 % | 10.16 | 3 | 34 |
+| cantilever 2×1 200×100 | density SiMPL, P0 | 2.68632 | 2.41518 | +0.45 % | 10.5 | 3 | 33 |
+| cantilever 2×1 400×200 | density SiMPL, P0 (h/4: reference) | 2.68144 | 2.40438 | +0.00 % | 10.52 | 3 | 34 |
+| cantilever 2×1 100×50 | reaction–diffusion level set, Ersatz() | 2.38004 | 2.44002 | +1.87 % | 12.8 | 6 | 68 |
+| cantilever 2×1 200×100 | reaction–diffusion level set, Ersatz() | 2.38044 | 2.40961 | +0.60 % | 12.98 | 6 | 64 |
+| cantilever 2×1 400×200 | reaction–diffusion level set, Ersatz() (h/4: reference) | 2.38388 | 2.39527 | +0.00 % | 12.76 | 6 | 57 |
+
+The fixed report table:
 
 | case | variant | J | J_bin | ref | vs ref | V | V_bin | grey | perimeter | holes | iterations | solves state/adjoint/filter/step | time (s) | time ÷ state solves (s) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | MBB 120×40 | density SiMPL, P0 | 185.607 | 166.511 | 165.298 | +0.73 % (J_bin) | 0.5000 | 0.5054 | 0.206 | 12.88 | 3 | 37 (converged, objective_range) | 42/0/79/0 | 4.4 | 0.105 |
-| MBB 240×80 | density SiMPL, P0 | 185.212 | 165.571 | 165.298 | +0.17 % (J_bin) | 0.5000 | 0.5044 | 0.207 | 14.65 | 5 | 43 (converged, objective_range) | 48/0/91/0 | 4.5 | 0.0938 |
-| MBB 480×160 | density SiMPL, P0 (h/4: reference) | 185.444 | 165.298 | 165.298 | +0.00 % (J_bin) | 0.5000 | 0.5041 | 0.206 | 14.89 | 5 | 47 (converged, objective_range) | 57/0/104/0 | 21.6 | 0.379 |
-| MBB 120×40 | reaction–diffusion level set, Ersatz() | 161.394 | 167.401 | 161.924 | +3.38 % (J_bin) | 0.5000 | 0.4975 | 0.070 | 15.53 | 5 | 74 (converged, all) | 75/0/0/74 | 6.0 | 0.0801 |
-| MBB 240×80 | reaction–diffusion level set, Ersatz() | 160.35 | 162.197 | 161.924 | +0.17 % (J_bin) | 0.5000 | 0.5008 | 0.040 | 17.68 | 7 | 67 (converged, all) | 68/0/0/67 | 7.1 | 0.105 |
-| MBB 480×160 | reaction–diffusion level set, Ersatz() (h/4: reference) | 160.934 | 161.924 | 161.924 | +0.00 % (J_bin) | 0.5000 | 0.4995 | 0.020 | 17.71 | 7 | 69 (converged, all) | 70/0/0/69 | 28.1 | 0.402 |
-| cantilever 2×1 100×50 | density SiMPL, P0 | 2.70416 | 2.4331 | 2.40438 | +1.19 % (J_bin) | 0.5000 | 0.5032 | 0.185 | 10.16 | 3 | 34 (converged, objective_range) | 37/0/71/0 | 4.1 | 0.111 |
-| cantilever 2×1 200×100 | density SiMPL, P0 | 2.68632 | 2.41518 | 2.40438 | +0.45 % (J_bin) | 0.5000 | 0.5018 | 0.173 | 10.5 | 3 | 33 (converged, objective_range) | 36/0/69/0 | 3.7 | 0.103 |
-| cantilever 2×1 400×200 | density SiMPL, P0 (h/4: reference) | 2.68144 | 2.40438 | 2.40438 | +0.00 % (J_bin) | 0.5000 | 0.5018 | 0.170 | 10.52 | 3 | 34 (converged, objective_range) | 37/0/71/0 | 15.4 | 0.417 |
+| MBB 240×80 | density SiMPL, P0 | 185.212 | 165.571 | 165.298 | +0.17 % (J_bin) | 0.5000 | 0.5044 | 0.207 | 14.65 | 5 | 43 (converged, objective_range) | 48/0/91/0 | 4.5 | 0.0944 |
+| MBB 480×160 | density SiMPL, P0 (h/4: reference) | 185.444 | 165.298 | 165.298 | +0.00 % (J_bin) | 0.5000 | 0.5041 | 0.206 | 14.89 | 5 | 47 (converged, objective_range) | 57/0/104/0 | 20.9 | 0.367 |
+| MBB 120×40 | reaction–diffusion level set, Ersatz() | 161.394 | 167.401 | 161.924 | +3.38 % (J_bin) | 0.5000 | 0.4975 | 0.070 | 15.53 | 5 | 74 (converged, all) | 75/0/0/74 | 6.1 | 0.0816 |
+| MBB 240×80 | reaction–diffusion level set, Ersatz() | 160.35 | 162.197 | 161.924 | +0.17 % (J_bin) | 0.5000 | 0.5008 | 0.040 | 17.68 | 7 | 67 (converged, all) | 68/0/0/67 | 6.8 | 0.0994 |
+| MBB 480×160 | reaction–diffusion level set, Ersatz() (h/4: reference) | 160.934 | 161.924 | 161.924 | +0.00 % (J_bin) | 0.5000 | 0.4995 | 0.020 | 17.71 | 7 | 69 (converged, all) | 70/0/0/69 | 29.6 | 0.423 |
+| cantilever 2×1 100×50 | density SiMPL, P0 | 2.70416 | 2.4331 | 2.40438 | +1.19 % (J_bin) | 0.5000 | 0.5032 | 0.185 | 10.16 | 3 | 34 (converged, objective_range) | 37/0/71/0 | 4.3 | 0.116 |
+| cantilever 2×1 200×100 | density SiMPL, P0 | 2.68632 | 2.41518 | 2.40438 | +0.45 % (J_bin) | 0.5000 | 0.5018 | 0.173 | 10.5 | 3 | 33 (converged, objective_range) | 36/0/69/0 | 3.4 | 0.0931 |
+| cantilever 2×1 400×200 | density SiMPL, P0 (h/4: reference) | 2.68144 | 2.40438 | 2.40438 | +0.00 % (J_bin) | 0.5000 | 0.5018 | 0.170 | 10.52 | 3 | 34 (converged, objective_range) | 37/0/71/0 | 14.6 | 0.394 |
 | cantilever 2×1 100×50 | reaction–diffusion level set, Ersatz() | 2.38004 | 2.44002 | 2.39527 | +1.87 % (J_bin) | 0.5000 | 0.4988 | 0.067 | 12.8 | 6 | 68 (converged, all) | 69/0/0/68 | 5.8 | 0.0837 |
-| cantilever 2×1 200×100 | reaction–diffusion level set, Ersatz() | 2.38044 | 2.40961 | 2.39527 | +0.60 % (J_bin) | 0.4999 | 0.4990 | 0.033 | 12.98 | 6 | 64 (converged, all) | 65/0/0/64 | 8.3 | 0.128 |
-| cantilever 2×1 400×200 | reaction–diffusion level set, Ersatz() (h/4: reference) | 2.38388 | 2.39527 | 2.39527 | +0.00 % (J_bin) | 0.4999 | 0.5000 | 0.016 | 12.76 | 6 | 57 (converged, all) | 58/0/0/57 | 25.2 | 0.435 |
+| cantilever 2×1 200×100 | reaction–diffusion level set, Ersatz() | 2.38044 | 2.40961 | 2.39527 | +0.60 % (J_bin) | 0.4999 | 0.4990 | 0.033 | 12.98 | 6 | 64 (converged, all) | 65/0/0/64 | 7.1 | 0.109 |
+| cantilever 2×1 400×200 | reaction–diffusion level set, Ersatz() (h/4: reference) | 2.38388 | 2.39527 | 2.39527 | +0.00 % (J_bin) | 0.4999 | 0.5000 | 0.016 | 12.76 | 6 | 57 (converged, all) | 58/0/0/57 | 25.7 | 0.443 |
 
 ![MBB beam: rows, methods; columns, h, h/2 and h/4 (the reference of the rule)](assets/benchmarks/mesh_study_mbb.svg)
 

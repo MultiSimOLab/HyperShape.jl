@@ -6,7 +6,8 @@ _tick(J) = isinteger(J) ? string(Int(J)) : @sprintf("%g", J)
 
 """
     design_figure(path; designs, curves, vlines = (), ylabel, xlabel, note = "", xmax = 200,
-                  xticks = (1, 50, 100, 150, 200), ystep = 50, cell = 4, stack = false, yfrom = 1, legend_top = false)
+                  xticks = (1, 50, 100, 150, 200), ystep = 50, cell = 4, stack = false, yfrom = 1, legend_top = false,
+                  legend_below = false)
 
 Writes an SVG with the 0/1 designs of `designs` (pairs `(str, (title1, title2))`, `str[i, j]` true where cell `(i, j)`
 is solid, `i` along x, `j` along y from the bottom; the reference goes first) and a plot of `curves`
@@ -14,10 +15,11 @@ is solid, `i` along x, `j` along y from the bottom; the reference goes first) an
 (`(x, color)`), the x axis from 1 to `xmax`. With `stack = true` the designs go one above the other (for wide
 domains) and the plot beside them has their height. The range of the y axis is that of the points with `x ≥ yfrom`
 (the first iterations, far above the rest, are clipped at the top). The legend goes at the bottom of the plot, or at
-the top with `legend_top = true`.
+the top with `legend_top = true`, or under the plot, outside it, with `legend_below = true`.
 """
 function design_figure(path; designs, curves, vlines = (), ylabel, xlabel, note = "", xmax = 200,
-                       xticks = (1, 50, 100, 150, 200), ystep = 50, cell = 4, stack = false, yfrom = 1, legend_top = false)
+                       xticks = (1, 50, 100, 150, 200), ystep = 50, cell = 4, stack = false, yfrom = 1, legend_top = false,
+                       legend_below = false)
   W0 = 20
   NX, NY = size(first(designs)[1])
   nd = length(designs)
@@ -27,6 +29,7 @@ function design_figure(path; designs, curves, vlines = (), ylabel, xlabel, note 
   dh = stack ? nd * (ph + 40) + (nd - 1) * 10 : ph + 40          # bottom of the designs
   gh = dh - 70
   W, H = (ncol + 1) * W0 + ncol * pw + 560, dh + 50
+  legend_below && (H += 20 * length(curves) + 10)
   println(io, """<svg xmlns="http://www.w3.org/2000/svg" width="$W" height="$H" font-family="sans-serif" font-size="13" shape-rendering="crispEdges">""")
   println(io, """<rect width="$W" height="$H" fill="white"/>""")
   function design(x0, str, title, yo = 0)
@@ -75,8 +78,9 @@ function design_figure(path; designs, curves, vlines = (), ylabel, xlabel, note 
   end
   nc = length(curves)
   for (k, c) in enumerate(curves)
-    yl = legend_top ? y0 + 20k : y0 + gh - 20 * (nc - k + 1)
-    println(io, """<line x1="$(x0 + 190)" x2="$(x0 + 215)" y1="$yl" y2="$yl" stroke="$(c.color)" stroke-width="1.5"$(dash(c))/><text x="$(x0 + 220)" y="$(yl + 4)">$(c.label)</text>""")
+    yl = legend_below ? y0 + gh + 52 + 20k : legend_top ? y0 + 20k : y0 + gh - 20 * (nc - k + 1)
+    xl = legend_below ? x0 - 190 : x0
+    println(io, """<line x1="$(xl + 190)" x2="$(xl + 215)" y1="$yl" y2="$yl" stroke="$(c.color)" stroke-width="1.5"$(dash(c))/><text x="$(xl + 220)" y="$(yl + 4)">$(c.label)</text>""")
   end
   isempty(note) || println(io, """<text x="$x0" y="$(y0 + gh + 52)" font-size="11">$note</text>""")
   println(io, "</svg>")

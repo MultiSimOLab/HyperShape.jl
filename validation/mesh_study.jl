@@ -28,7 +28,7 @@ end
 
 ok = true
 rows = []
-println("| problem | method | mesh | J | J_bin | holes | iterations | V | time |\n|---|---|---|---|---|---|---|---|---|")
+println("| problem | method | mesh | J | J_bin | perimeter | holes | iterations | V | time |\n|---|---|---|---|---|---|---|---|---|---|")
 for (kind, label, rmin, meshes, cell) in PROBLEMS
   designs = []
   for (name, kw, m) in METHODS
@@ -41,10 +41,10 @@ for (kind, label, rmin, meshes, cell) in PROBLEMS
                      basis = :J_bin, V = volume_fraction(c)) for (k, c) in enumerate(cs)]
     append!(rows, rs)
     for (c, r) in zip(cs, rs)
-      @printf("| %s | %s | %d × %d | %.6g | %.6g | %d | %d (%s) | %.4f | %.1f s |\n", label, name, c.n..., r.J, r.J_bin, r.holes,
+      @printf("| %s | %s | %d × %d | %.6g | %.6g | %.4g | %d | %d (%s) | %.4f | %.1f s |\n", label, name, c.n..., r.J, r.J_bin, r.perimeter, r.holes,
               r.iterations, r.status, r.V, r.time)
       push!(designs, (reshape(c.cells .>= 0.5, c.n), ("$name, $(c.n[1]) × $(c.n[2])" * (c === cs[end] ? " (reference)" : ""),
-                      @sprintf("J_bin = %.4f (%+.2f %%), %d holes, %d it.", r.J_bin, 100 * r.vs_ref, r.holes, r.iterations)),
+                      @sprintf("J = %.4g, J_bin = %.4g (%+.2f %%), perimeter %.3g, %d holes, %d it.", r.J, r.J_bin, 100 * r.vs_ref, r.perimeter, r.holes, r.iterations)),
                       cell * meshes[1][1] ÷ c.n[1]))
     end
     a, f = rs[end-1], rs[end]                                    # h/2 and h/4

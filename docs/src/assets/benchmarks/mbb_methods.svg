@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1020" height="700" font-family="sans-serif" font-size="13" shape-rendering="crispEdges">
 <rect width="1020" height="700" fill="white"/>
-<text x="20" y="33">density SiMPL, P0 (reference)</text><text x="20" y="49">J = 185.21, J_bin = 165.57 (+0.00 %), 43 it.</text>
+<text x="20" y="33">density SiMPL, P0 (reference)</text><text x="20" y="49">J = 185.21, J_bin = 165.57 (+0.00 %), perimeter 14.65, 5 holes, 43 it.</text>
 <rect x="20" y="58" width="480" height="160" fill="none" stroke="#999"/>
 <rect x="20" y="216" width="394" height="2.5" fill="black"/>
 <rect x="474" y="216" width="26" height="2.5" fill="black"/>
@@ -250,7 +250,7 @@
 <rect x="20" y="62" width="338" height="2.5" fill="black"/>
 <rect x="20" y="60" width="334" height="2.5" fill="black"/>
 <rect x="20" y="58" width="330" height="2.5" fill="black"/>
-<text x="520" y="33">density OC, P0</text><text x="520" y="49">J = 186.69, J_bin = 165.81 (+0.14 %), 56 it.</text>
+<text x="520" y="33">density OC, P0</text><text x="520" y="49">J = 186.69, J_bin = 165.81 (+0.14 %), perimeter 15.58, 6 holes, 56 it.</text>
 <rect x="520" y="58" width="480" height="160" fill="none" stroke="#999"/>
 <rect x="520" y="216" width="400" height="2.5" fill="black"/>
 <rect x="974" y="216" width="26" height="2.5" fill="black"/>
@@ -523,7 +523,7 @@
 <rect x="520" y="62" width="338" height="2.5" fill="black"/>
 <rect x="520" y="60" width="334" height="2.5" fill="black"/>
 <rect x="520" y="58" width="330" height="2.5" fill="black"/>
-<text x="20" y="253">density OC, P1</text><text x="20" y="269">J = 186.71, J_bin = 164.12 (-0.88 %), 74 it.</text>
+<text x="20" y="253">density OC, P1</text><text x="20" y="269">J = 186.71, J_bin = 164.12 (-0.88 %), perimeter 15.63, 6 holes, 74 it.</text>
 <rect x="20" y="278" width="480" height="160" fill="none" stroke="#999"/>
 <rect x="20" y="436" width="398" height="2.5" fill="black"/>
 <rect x="474" y="436" width="26" height="2.5" fill="black"/>
@@ -797,7 +797,7 @@
 <rect x="20" y="282" width="338" height="2.5" fill="black"/>
 <rect x="20" y="280" width="334" height="2.5" fill="black"/>
 <rect x="20" y="278" width="330" height="2.5" fill="black"/>
-<text x="520" y="253">density SiMPL, P1</text><text x="520" y="269">J = 185.40, J_bin = 164.82 (-0.45 %), 51 it.</text>
+<text x="520" y="253">density SiMPL, P1</text><text x="520" y="269">J = 185.40, J_bin = 164.82 (-0.45 %), perimeter 14.50, 4 holes, 51 it.</text>
 <rect x="520" y="278" width="480" height="160" fill="none" stroke="#999"/>
 <rect x="520" y="436" width="392" height="2.5" fill="black"/>
 <rect x="974" y="436" width="26" height="2.5" fill="black"/>
@@ -1044,7 +1044,7 @@
 <rect x="520" y="282" width="338" height="2.5" fill="black"/>
 <rect x="520" y="280" width="334" height="2.5" fill="black"/>
 <rect x="520" y="278" width="332" height="2.5" fill="black"/>
-<text x="20" y="473">reaction–diffusion level set, Ersatz()</text><text x="20" y="489">J = 160.35, J_bin = 162.20 (-2.04 %), 67 it.</text>
+<text x="20" y="473">reaction–diffusion level set, Ersatz()</text><text x="20" y="489">J = 160.35, J_bin = 162.20 (-2.04 %), perimeter 17.68, 7 holes, 67 it.</text>
 <rect x="20" y="498" width="480" height="160" fill="none" stroke="#999"/>
 <rect x="20" y="656" width="480" height="2.5" fill="black"/>
 <rect x="20" y="654" width="480" height="2.5" fill="black"/>
@@ -1349,7 +1349,7 @@
 <rect x="20" y="502" width="288" height="2.5" fill="black"/>
 <rect x="20" y="500" width="282" height="2.5" fill="black"/>
 <rect x="20" y="498" width="280" height="2.5" fill="black"/>
-<text x="520" y="473">reaction–diffusion density</text><text x="520" y="489">J = 171.25, J_bin = 164.03 (-0.93 %), 151 it.</text>
+<text x="520" y="473">reaction–diffusion density</text><text x="520" y="489">J = 171.25, J_bin = 164.03 (-0.93 %), perimeter 12.68, 3 holes, 151 it.</text>
 <rect x="520" y="498" width="480" height="160" fill="none" stroke="#999"/>
 <rect x="520" y="656" width="480" height="2.5" fill="black"/>
 <rect x="520" y="654" width="480" height="2.5" fill="black"/>
@@ -1557,5 +1557,5 @@
 <rect x="520" y="502" width="330" height="2.5" fill="black"/>
 <rect x="520" y="500" width="328" height="2.5" fill="black"/>
 <rect x="520" y="498" width="326" height="2.5" fill="black"/>
-<text x="20" y="690" font-size="11">MBB 240×80, rmin = 0.06, τ = 0.0002, Emin = 0.001; designs read as 0/1 (cell mean ≥ ½); J_bin relative to the reference</text>
+<text x="20" y="690" font-size="11">MBB 240×80, rmin = 0.06, τ = 0.0002 (not calibrated against each other), Emin = 0.001; designs read as 0/1 (cell mean ≥ ½); J_bin relative to the reference</text>
 </svg>

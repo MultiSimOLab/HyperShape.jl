@@ -10,7 +10,11 @@
 # methods are compared on J_bin, the same problem evaluated with the design read as 0/1 per cell (E = Emin + (1 −
 # Emin) χ). The rule between methods: J_bin within 5 % of the reference, the run of density SiMPL with a P0 design
 # (the method with a published reference reproduced in the bank, mbb_simpl.jl; a run, not a median, so that adding a
-# method does not move it). Checks: the rule, every run converged with its default stop, volume 0.5 ± 1e-3.
+# method does not move it). The rule is a sanity check, not a comparison of optima: the methods have different
+# regularisations that are not calibrated against each other (the filter radius rmin of the density methods, the
+# diffusion τ of reaction–diffusion), so they do not solve the same regularised problem; the level set with τ = 2e-4
+# is allowed more perimeter and ends with more members. The perimeter of each 0/1 design is printed beside J and
+# J_bin. Checks: the rule, every run converged with its default stop, volume 0.5 ± 1e-3.
 #
 # Run: julia --project=validation -t 4 validation/mbb_methods.jl [output directory]
 # Writes the fixed report table mbb_methods.csv/.md and the figure mbb_methods.svg (the six designs, the reference
@@ -31,7 +35,8 @@ end
 runs = map(BENCH_METHODS) do (name, kw, m)
   b = build_compliance(; problem = :mbb, nx = NX, ny = NY, rmin = RMIN, Emin = EMIN, kw...)
   c = run_case(b, m(b, TAU); maxiter = 400)
-  @printf("%-40s J = %.6g, J_bin = %.6g, %d iterations (%s), %.1f s\n", name, c.result.objective, c.jbin(c.cells),
+  @printf("%-40s J = %.6g, J_bin = %.6g, perimeter = %.4g, %d holes, %d iterations (%s), %.1f s\n", name,
+          c.result.objective, c.jbin(c.cells), perimeter(c.cells, c.n, c.hcell), interior_holes(reshape(c.cells, c.n)),
           c.result.iterations, c.result.status, c.time)
   flush(stdout)
   (name, c)
@@ -45,6 +50,8 @@ Jb = [r.J_bin for r in rows]
 med = sort(Jb)[(length(Jb) + 1) ÷ 2]
 @printf("\nJ_bin: reference (%s) %.6g; from %+.2f %% to %+.2f %% of it; spread (max − min)/median %.2f %%\n", REFERENCE,
         ref, 100 * (minimum(Jb) / ref - 1), 100 * (maximum(Jb) / ref - 1), 100 * (maximum(Jb) - minimum(Jb)) / med)
+println("(a sanity check between methods with different, uncalibrated regularisations: rmin of the filter against τ of ",
+        "the diffusion; the perimeters differ: ", join((@sprintf("%.4g", r.perimeter) for r in rows), ", "), ")")
 write_report("mbb_methods", rows; title = "MBB beam $(NX) × $(NY): one problem, every method", dir = OUTDIR)
 
 # the figure: the six designs read as 0/1, the reference first
@@ -55,9 +62,10 @@ design_grid(fig; ncol = 2, designs = [begin
     name, c = runs[k]
     r = rows[k]
     (reshape(c.cells .>= 0.5, NX, NY), (name * (k == k0 ? " (reference)" : ""),
-     @sprintf("J = %.2f, J_bin = %.2f (%+.2f %%), %d it.", r.J, r.J_bin, 100 * r.vs_ref, r.iterations)), 2)
+     @sprintf("J = %.2f, J_bin = %.2f (%+.2f %%), perimeter %.2f, %d holes, %d it.", r.J, r.J_bin, 100 * r.vs_ref,
+              r.perimeter, r.holes, r.iterations)), 2)
   end for k in order],
-  note = "MBB $(NX)×$(NY), rmin = $RMIN, τ = $TAU, Emin = $EMIN; designs read as 0/1 (cell mean ≥ ½); J_bin relative to the reference")
+  note = "MBB $(NX)×$(NY), rmin = $RMIN, τ = $TAU (not calibrated against each other), Emin = $EMIN; designs read as 0/1 (cell mean ≥ ½); J_bin relative to the reference")
 println("figure: ", fig)
 finish(all(r -> abs(r.vs_ref) <= 0.05 && r.status === :converged && abs(r.V - 0.5) <= 1e-3, rows),
-       "J_bin within 5 % of density SiMPL P0; converged; volume 0.5 ± 1e-3")
+       "J_bin within 5 % of density SiMPL P0 (a sanity check between methods); converged; volume 0.5 ± 1e-3")
