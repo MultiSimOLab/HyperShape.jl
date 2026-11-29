@@ -24,12 +24,12 @@ using ..Optimizers: Optimizer, OC, OCState, SiMPL, constraint_tol, computes_kkt,
 import ..Optimizers
 import ..Optimizers: objective, gradient!, bounds, num_constraints, constraint_info, linear_constraint, constraint,
                      constraint_gradient!, weighted_gradient!, inner, riesz!
-using ..Operators: OptContext, set_context!, StateOperator, LinearOperator, num_solves, Parameter, is_converged
+using ..Operators: OptContext, set_context!, StateOperator, LinearOperator, num_solves, Parameter, is_converged, SelfAdjoint
 using Gridap.Algebra: LinearSolver, symbolic_setup, numerical_setup, numerical_setup!
 using ..Variables: PhysicalFields, OptVariables, DesignFields, DesignMeasures, TanhProjection, TanhStage, is_differentiable,
                    has_ersatz, has_interface_map, interface_labels, update_fields!, set_beta!, get_values, get_bounds, set_values!, get_designfields,
                    get_optvariables, filter_operators, IdentityStage, StepStage, ErsatzStage, MaskStage, _fraction,
-                   _cell_values, PointwiseStage, FilterStage
+                   _cell_values, PointwiseStage, FilterStage, chain_labels
 using ..Functionals: AbstractFunctional, Functional, Constraint, functional_value, functional_gradient!, get_scale, is_volume,
                      is_design_only, is_linear, physical_fields, responses, _reference
 using ..PostProcess: OptPostProcessor, _post_start!, _post_due, _post_call!, _post_close!, _SetupDriver

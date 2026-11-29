@@ -220,8 +220,8 @@ function Volume(θ::PhysicalFields, dΩ; max_fraction::Real, field = nothing, sc
     "that give values in [$(_sig3(r[1])), $(_sig3(r[2]))]. A volume needs a material in [0, 1]: read a level set " *
     "through an interface map (Ersatz() or Step()), or map the design to [0, 1] with a PointwiseMap"))
   vmax = Float64(max_fraction) * sum(∫(1.0)dΩ)
+  J = _VolumeValue(f, dΩ, vmax, scale === nothing)
   scale = scale === nothing ? vmax : scale
-  J = _VolumeValue(f, dΩ, vmax)
   DJ = θ -> NamedTuple{(f,)}((δ -> ∫(δ)dΩ,))
   Functional(J, θ; dJdθ = DJ, scale, linear = is_linear_field(θ, f))
 end
@@ -237,6 +237,7 @@ struct _VolumeValue{M}
   field::Symbol
   dΩ::M
   vmax::Float64
+  default_scale::Bool     # scale = Vmax by default (the banner says so)
 end
 (v::_VolumeValue)(θ) = sum(∫(getproperty(θ, v.field))v.dΩ) - v.vmax
 

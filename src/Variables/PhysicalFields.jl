@@ -336,6 +336,15 @@ function field_range(θ::PhysicalFields, name::Symbol)
   r, (b.lb, b.ub), getfield(getfield(θ, :x), :names)[i]
 end
 
+# the chain of each physical field as text, for the banner of solve!: "θ.ρ = TanhProjection(…) ∘ HelmholtzFilter(…) ∘ x.ρ"
+function chain_labels(θ::PhysicalFields)
+  xnames = getfield(getfield(θ, :x), :names)
+  map(getfield(θ, :names), getfield(θ, :chains), getfield(θ, :sources)) do n, c, i
+    maps = String[l for l in (stage_label(s) for s in reverse(c)) if l !== nothing]
+    "θ.$n = " * join((maps..., "x.$(xnames[i])"), " ∘ ")
+  end
+end
+
 # whether a chain of θ has an Ersatz stage (the messages of check_consistency)
 has_ersatz(θ::PhysicalFields) = any(c -> any(s -> s isa ErsatzStage, c), getfield(θ, :chains))
 

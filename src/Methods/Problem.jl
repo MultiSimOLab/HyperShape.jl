@@ -246,6 +246,8 @@ lines of `banner_lines(m, problem)` (default: none; a vector of `(text, colour)`
 `true`): whether a starting design that violates the native constraint is scaled to meet it before the first step
 (`ReactionDiffusion`: `false`, its step lowers the volume). A step with linear solves of its own reports them with
 `HyperShape.step_solves(opt, state)` (default `nothing`: none), which the loop records in `history.step_solves`.
+The internal hook `HyperShape.Methods.reports_stationarity(opt)` (default `true`) says whether the step reports the
+stationarity measure (the column `S` of the table).
 """
 abstract type AbstractMethod end
 

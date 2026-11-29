@@ -46,7 +46,7 @@ const _V3_EVENT = "checkpoint of format version 3: the step solves of its iterat
     r = solve!(rd_cantilever(; nx = 20, ny = 10).problem, rd(); maxiter = 5, stop = nothing, verbose = 2, io)
     out = String(take!(io))
     @test !r.state.unit && r.history.step_solves == ones(Int, 5) && r.state.nsolves == sum(r.history.step_solves) + 1
-    @test occursin("f/a/F/s", out) && occursin("1/0/0/1", out)
+    @test occursin(" f/s ", out) && occursin(" 1/1 ", out)
     @test occursin(", step 6 · time", out) && occursin("reaction–diffusion: 1 factorisation,", out)
     # values held by phi_bc, and a solve of the user (its calls are the solves of the summary)
     r = solve!(rd_cantilever(; nx = 20, ny = 10, frozen = false).problem, rd(; phi_bc = :zero_boundary); maxiter = 4,
@@ -84,15 +84,15 @@ const _V3_EVENT = "checkpoint of format version 3: the step solves of its iterat
                stop = nothing, verbose = 2, io)
     out = String(take!(io))
     @test r.history.step_solves == zeros(Int, 3) && r.state.nsolves == 0
-    @test occursin("f/a/F/s", out) && occursin(r"\s\d+/\d+/\d+/0\s", out) && occursin(", step 0 · time", out)
+    @test occursin(" f/s ", out) && occursin(r"\s\d+/0\s", out) && occursin(", step 0 · time", out)
     # the column is wide enough for 20 substeps: the rows end aligned with the header
     io = IOBuffer()
     solve!(dw_cantilever(; nx = 20, ny = 10).problem, dw(; substeps = 20); maxiter = 2, stop = nothing, verbose = 2, io)
     lines = split(String(take!(io)), '\n')
     endcol(l, p) = textwidth(l[1:last(findfirst(p, l))])
-    head = first(filter(l -> occursin("f/a/F/s", l), lines))
-    rows = filter(l -> occursin(r"\d+/\d+/\d+/20\s", l), lines)
-    @test length(rows) == 2 && all(l -> endcol(l, r"\d+/\d+/\d+/20") == endcol(head, "f/a/F/s"), rows)
+    head = first(filter(l -> occursin(" f/s ", l), lines))
+    rows = filter(l -> occursin(r"\s\d+/20\s", l), lines)
+    @test length(rows) == 2 && all(l -> endcol(l, r"\d+/20") == endcol(head, "f/s"), rows)
   end
 
   @testset "a rejected step, and a resume right after it: the φ̌ of the return to Δt goes to init" begin
