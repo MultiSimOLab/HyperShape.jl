@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://github.com/MultiSimOLab/HyperShape.jl/raw/main/docs/img/logo-dark.svg">
-    <img alt="HyperShape" src="https://github.com/MultiSimOLab/HyperShape.jl/raw/main/docs/img/logo.svg" width="55%">
+    <img alt="HyperShape" src="https://github.com/MultiSimOLab/HyperShape.jl/raw/main/docs/img/logo.svg" width="540">
   </picture>
 </p>
 
