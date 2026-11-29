@@ -35,6 +35,12 @@ the [`StepInfo`](@ref).
 
 It also reports the stationarity measure of the design before the step ([`stationarity!`](@ref), with the metric of
 the oracle, which the step does not use).
+
+**Domain.** The update is multiplicative: it needs `lb ≥ 0` (an error at `init` otherwise; shift the design to
+`[0, 1]` or use SiMPL) and it drops the positive part of the derivative (`Bᵢ = 0` there). For an objective whose
+derivative changes sign (a mechanism, an augmented Lagrangian) the fixed point of OC need not be a stationary point:
+the first step measures the share of the derivative it drops (its positive part over the entries above the lower
+bound) and `solve!` reports it when it exceeds 5 % (use SiMPL then).
 """
 mutable struct OC <: Optimizer
   move::Float64
@@ -96,6 +102,8 @@ mutable struct OCState{V}
   sg::V          # stationarity measure: M⁻¹ ∂F/∂z, M⁻¹a and a work vector
   sga::V
   sw::V
+  clip::Float64  # share of the derivative dropped by the first step since init (NaN before it)
+  told::Bool     # solve! has reported clip (once per init)
 end
 
 function init(opt::OC, z, oracle)
@@ -105,8 +113,12 @@ function init(opt::OC, z, oracle)
     throw(ArgumentError("OC treats one constraint g(z) ≤ 0 that solves no state; the oracle gives $(constraint_info(oracle, 1))"))
   c = linear_constraint(oracle, 1)
   c === nothing || minimum(c[1]) > 0 || throw(ArgumentError("OC needs a linear constraint with a > 0"))
+  lb, _ = bounds(oracle)
+  lmin = minimum(lb)
+  lmin >= 0 || throw(ArgumentError("OC is a multiplicative update: it needs lower bounds lb ≥ 0 (got $lmin); " *
+                                   "shift the design to [0, 1] (a PointwiseMap gives the physical field) or use SiMPL"))
   v() = similar(z)
-  s = OCState(opt.move, false, v(), copy(z), v(), 0.0, v(), v(), v(), 0, v(), v(), v())
+  s = OCState(opt.move, false, v(), copy(z), v(), 0.0, v(), v(), v(), 0, v(), v(), v(), NaN, false)
   fill!(s.m, opt.move)
   fill!(s.dprev, 0)
   s
@@ -213,6 +225,7 @@ function _oc_step!(opt::OC, s::OCState, z, oracle, m)
   c === nothing && return _oc_step_nonlinear!(opt, s, z, oracle, f, m)
   a, V = c
   lb, ub = bounds(oracle)
+  isnan(s.clip) && (s.clip = _clipped_share(s.dF, z, lb))
   stat = _oc_stationarity!(s, oracle, z, a, V)
   copyto!(s.z_old, z)
   zo, B, η = s.z_old, s.dF, opt.damping
@@ -248,6 +261,7 @@ function _oc_step_nonlinear!(opt::OC, s::OCState, z, oracle, f, m)
   # volume here: the floor lets them move up to the move limit in the direction of descent
   @. a = max(a, 1e-12 * amax)
   lb, ub = bounds(oracle)
+  isnan(s.clip) && (s.clip = _clipped_share(s.dF, z, lb))
   stat = _oc_stationarity!(s, oracle, z, a, dot(a, z) - g)
   copyto!(s.z_old, z)
   zo, B, η = s.z_old, s.dF, opt.damping
@@ -272,6 +286,15 @@ function _oc_step_nonlinear!(opt::OC, s::OCState, z, oracle, f, m)
   s.shift = isfinite(sh) ? sh : 0.0
   @. B = z - zo
   StepInfo(true, f, NaN, NaN, maximum(abs, B), _step_size(m), isfinite(G) ? max(0.0, G) : Inf, 1, λ, stat)
+end
+
+# The share of the derivative that the update drops: its positive part over its absolute value, on the entries above
+# the lower bound (an entry at the bound with a positive derivative is where it should be). Zero for a monotone
+# objective (compliance). Measured once, at the first step after init (lazy broadcasts: no allocation).
+function _clipped_share(dF, z, lb)
+  pos = sum(Broadcast.instantiate(Broadcast.broadcasted((d, x, l) -> x > l ? max(d, zero(d)) : zero(d), dF, z, lb)))
+  tot = sum(Broadcast.instantiate(Broadcast.broadcasted((d, x, l) -> x > l ? abs(d) : zero(d), dF, z, lb)))
+  tot > 0 ? Float64(pos / tot) : 0.0
 end
 
 # stationarity measure at z, before the step (s.dF holds ∂F/∂z)

@@ -610,3 +610,11 @@ function accumulate!(s::FilterStage, L::DofFunctional, w::Float64, key)
   s.pending[] = true
   s
 end
+
+# ---------------------------------------------------------------------------------------------------------------
+# The interval of values a stage can give from an interval of its input (`nothing`: not known, as for a
+# PointwiseMap or a map of the user). Used to refuse, at setup, a volume of a field that can be negative.
+stage_range(s, r) = nothing
+stage_range(::Union{IdentityStage,FilterStage,CellMeanStage,MaskStage}, r) = r    # filters and means: no new extremes
+stage_range(s::TanhStage, r) = (TanhValue(s.h)(r[1]), TanhValue(s.h)(r[2]))      # increasing
+stage_range(::Union{StepStage,ErsatzStage}, r) = (0.0, 1.0)

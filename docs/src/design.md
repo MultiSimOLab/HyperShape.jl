@@ -254,9 +254,16 @@ and one transposed solve per filter, whatever the number of functionals):
 
 - The forms are `δ -> ∫(… * δ)dΩ`, or a named tuple of such functions when θ has several fields.
 - `dJdu = SelfAdjoint()` when `∂J/∂u` is the load of a linear and symmetric state (the compliance): `p = u`, no
-  adjoint solve; valid only with homogeneous Dirichlet values in the state (checked).
+  adjoint solve; valid only with homogeneous Dirichlet values in the state (checked). `J` may add a term of the design
+  (with its `dJdθ`); that `∂J/∂u` is the load is checked only by `check_consistency`.
+- `AdjointProblem(SymmetricState(); …)`: with the default solve of the state, the symmetry of the forward matrix is
+  checked at the first adjoint solve of each `solve!` (two back substitutions; not with a solve function of the user).
 - Design-only functionals (volume): `Functional(Jform, θ; dJdθ, scale)` with `Jform(θ)` and `dJdθ(θ)`.
-- `scale` is mandatory: a positive number, `:initial` (absolute value of the first evaluation) or `1.0`.
+- `scale` is mandatory: a positive number, `:initial` (absolute value of the first evaluation) or `1.0`. A first
+  value at the level of rounding (the functional is about zero at the start: moving z across its bounds would change
+  the scaled value by more than 10⁸) is an error at the first derivative: give the scale.
+- `Volume` of a physical field that its design bounds and maps can make negative (a level set read without `Ersatz()`
+  or `Step()`, or through a projection) is an error; a `PointwiseMap` in the chain is not checked.
 
 ## Consistency checks
 
@@ -274,7 +281,15 @@ z, the fields, the states and the scales of the functionals are restored on retu
 functionals are solved once per design: each forward state at most `steps + 4` times. A Taylor test where J does not
 change along the direction (a saturated projection) is reported as not tested. Objects that no declared dependency
 leads to cannot be checked. A physical field through `Step()` has no derivative: its gradient and chain checks are reported as not
-applicable (`–`, they do not count in `passed`) and the dependency check compares the values only.
+applicable (`–`, they do not count in `passed`) and the dependency check compares the values only. When every value of z
+is at a bound (the solid start of a level set) and no direction is given, the checks run at a probe design inside the
+bounds (`lb + (ub − lb)(0.5 + 0.25 sin(1.7 i))`, where a level set crosses zero) and the report says so in a note.
+
+The derivatives are checked only when the user calls `check_consistency` (decision of Jesús, 2026-11-28): nothing in
+`solve!` runs it. The banner of `solve!` has a line `derivatives:` that says whether every functional of the problem
+had its gradient tested by `check_consistency` (of the problem or of the functionals) and passed; a functional through
+`Step()`, whose gradient cannot be tested, counts as not checked. The verdict goes with the `Functional` objects: a
+check on a coarse mesh with other objects does not count for the production run, whose line says "not checked".
 
 ## Methods
 
@@ -386,7 +401,26 @@ target 0.5, the design volume leaves the physical one at 0.64–0.68, the physic
   which the loop differences per iteration into `history.step_solves` (column 11 of the CSV), as it does with the
   forward, adjoint and filter solves. A density method has none: its table and summary do not change.
 - **Failures:** `OptimizationFailure` carries the message, the history up to the last accepted iteration and its
-  number; the history also records the multiplier of the linear constraint.
+  number; the history also records the multiplier of the linear constraint. An objective that is not finite while
+  its states converged is reported as such (a functional returned NaN or Inf), not as a forward failure.
+- **Setup errors** (checked again by every `solve!`): a continued `Parameter` whose values change and that no
+  operator, map, functional, monitor, the method or a solve function of the user (by capturing it) declares; with a `DensityMethod`, an objective whose first derivative is identically zero (a load on a tag without
+  faces; `ReactionDiffusion` takes it as diffusion alone, and the closing line flags an objective exactly zero); `OC`
+  with a lower bound below zero (its update is multiplicative); and those of the functionals above.
+- **Suspicious closings:** the closing line is ⚠ instead of ✓, followed by the reasons, when the objective ended above
+  its first value (from a feasible start; with a continuation, the first value of the last stage), is exactly zero or
+  did not change over the last window while the design did, the whole design is at one bound, or `OC` dropped more
+  than 5 % of the derivative at its first step (the positive part of a derivative of mixed sign; also an event at the
+  first iteration). `status` and `reason` do not change, and nothing is added to the result: with `verbose = 0` the
+  reasons are not shown, so in a batch compare `result.objective` with `result.history.objective[1]` and look for a
+  design at a bound. `ReactionDiffusion` with an objective exactly zero is not flagged (a zero sensitivity is diffusion
+  alone). A continuation that `maxiter` cuts before its last stage is announced in the banner and at the end.
+- **Repeated runs and resumes:** a second `solve!` on a problem (without `resume`) says what it inherits from the
+  previous one (the design, scales fixed by `:initial`, continued values left at the last stage). A checkpoint keeps a
+  fingerprint of the problem (the method with the parameters of its step and augmented Lagrangian, the metric, the
+  bounds of the blocks, the bounds, `Vmax` and scales of the functionals, the continuation, the projections; `OptState`
+  is unchanged, the fingerprint is kept beside it); a resume reports each difference, a changed offset of a linear constraint, and an objective at the restored design
+  that differs from the last row of the history.
 - **Solves per iteration:** OC one filter, one forward, one adjoint (none if self-adjoint) and one transposed filter;
   SiMPL one filter and one forward per line-search trial (usually one), one adjoint and one transposed filter. After
   a rejected step the previous design is not solved again.

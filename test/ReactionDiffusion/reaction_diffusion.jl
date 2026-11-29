@@ -378,8 +378,9 @@ HyperShape.Methods.monitor_value(t::SignTrack) = (push!(t.signs, get_values(t.z)
     r8p, _ = banner(mk(), @test_deprecated ReactionDiffusion(; τ = 2e-4, sensitivity = :physical))
     @test r8.history.objective == r8p.history.objective && get_values(r8.z) == get_values(r8p.z)
     # S9: the objective through Identity(), the constraint left of the augmented Lagrangian through Ersatz(): physical
+    # (the volume through Step(): the volume of the level set itself, read through Identity(), is an error)
     _, s9 = banner(rd_cantilever(; nx = 20, ny = 10, design = :lsdensity, init = disc, frozen = false, left_cap = 0.3,
-                                 capmap = Ersatz()), rd())
+                                 capmap = Ersatz(), volmap = Step()), rd())
     @test occursin("sensitivity: physical (Ersatz() in the chain", s9)
     # S10: the objective through Ersatz(), left through Identity(): physical
     _, s10 = banner(rd_cantilever(; nx = 20, ny = 10, left_cap = 0.3, capmap = Identity()), rd())

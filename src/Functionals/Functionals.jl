@@ -8,13 +8,15 @@ module Functionals
 
 using Gridap
 using Gridap.FESpaces
+using Printf: @sprintf
 using HyperFEM: HyperFEM, get_state, get_spaces
 using ..Operators: StateOperator, apply!, state_version, dirichlet_values, SelfAdjoint, has_adjoint, reset_adjoint!,
-                   is_seeded, add_seed!, add_self_seed!, solve_adjoint!, adjoint_sensitivity
+                   is_seeded, add_seed!, add_self_seed!, solve_adjoint!, adjoint_sensitivity, OptContext
 import ..Operators: invalidate!
 using ..Operators: get_model as HyperShape_get_model
 using ..Variables: PhysicalFields, DesignFields, Identity, update_fields!, design_gradient!, get_designfields,
-                   get_optvariables, is_linear_field, reset_sink!, add_forms!, finish_sink!, DesignMeasures
+                   get_optvariables, is_linear_field, reset_sink!, add_forms!, finish_sink!, DesignMeasures,
+                   field_range, get_bounds
 
 export AbstractFunctional, Functional, Constraint, Volume, LinearInState, functional_value, functional_gradient!
 
@@ -73,7 +75,8 @@ through the upstream state would be missing.
 Design only (second form, volume, perimeter): `J(θ)` and `dJdθ(θ)`, the derivative with respect to θ.
 
 `scale` is mandatory: a positive number, `:initial` (the absolute value of the first finite evaluation; an error if
-it is zero), `:bound` (for a constraint: the largest finite bound of its [`Constraint`](@ref) in absolute value) or
+it is zero or at the level of rounding: checked at the first derivative, when moving z across its bounds would change
+the scaled value by more than 10⁸), `:bound` (for a constraint: the largest finite bound of its [`Constraint`](@ref) in absolute value) or
 `1.0` for no scaling. The value and the derivative are divided by it.
 
 `parameters`: [`Parameter`](@ref HyperShape.Operators.Parameter)s (or other objects with a `state_version`) that `J`
@@ -100,6 +103,7 @@ struct Functional{FJ,FD,FU,S,T<:PhysicalFields,P<:Tuple} <: AbstractFunctional
   cache::Vector{Float64}        # [version of θ, version of S, version of the parameters, raw value] of the last evaluation
   linear::Bool                  # design-only and affine in z (declared; checked when used as a constraint)
   parameters::P
+  checked::Base.RefValue{Bool}  # scale = :initial checked not to be at the level of rounding (once per run, see solve!)
 end
 
 function _parameters(ps)
@@ -178,7 +182,7 @@ function Functional(J, S::StateOperator; dJdu = _Unused(), dJdθ = nothing, scal
       "Functional: dJdu = SelfAdjoint() needs a linear state (a StaticLinearModel): p = u is not the adjoint of a nonlinear problem"))
     _check_homogeneous(S)
   end
-  Functional(J, dJdθ, dJdu, S, θ, mode, Ref(value), [-1.0, -1.0, -1.0, NaN], false, _parameters(parameters))
+  Functional(J, dJdθ, dJdu, S, θ, mode, Ref(value), [-1.0, -1.0, -1.0, NaN], false, _parameters(parameters), Ref(false))
 end
 
 function Functional(J, θ::PhysicalFields; dJdθ = _Unused(), scale = _Unused(), linear::Bool = false, parameters = (),
@@ -186,7 +190,7 @@ function Functional(J, θ::PhysicalFields; dJdθ = _Unused(), scale = _Unused(),
   derivative isa _Unused || throw(ArgumentError("Functional: `derivative` is now `dJdθ = θ -> (δ -> ∫(…)dΩ)`"))
   dJdθ isa _Unused && throw(ArgumentError("Functional: dJdθ is mandatory for a design-only functional: dJdθ = θ -> (δ -> ∫(…)dΩ)"))
   mode, value = _scale(scale)
-  Functional(J, dJdθ, nothing, nothing, θ, mode, Ref(value), [-1.0, -1.0, -1.0, NaN], linear, _parameters(parameters))
+  Functional(J, dJdθ, nothing, nothing, θ, mode, Ref(value), [-1.0, -1.0, -1.0, NaN], linear, _parameters(parameters), Ref(false))
 end
 
 """
@@ -198,7 +202,10 @@ Volume constraint `g = ∫ θ.field dΩ - Vmax ≤ 0` with `Vmax = max_fraction 
 measure of `dΩ`), a design-only [`Functional`](@ref) with its value and derivative written in. With physical fields θ, the volume of the physical density: nonlinear in z if its chain has a
 [`TanhProjection`](@ref HyperShape.Variables.TanhProjection), an `Ersatz()` or another nonlinear map, linear otherwise. With design fields x, the volume of
 the design density (linear; the identity physical fields are built inside). `field` is mandatory when there are
-several fields. `scale` divides the value and the derivative; default `Vmax`.
+several fields. `scale` divides the value and the derivative; default `Vmax`. A field that the bounds of its design
+field and its maps can make negative (a level set in `[-1, 1]` read without `Ersatz()` or `Step()`) is an error:
+its volume is not a volume of material (with a [`PointwiseMap`](@ref HyperShape.Variables.PointwiseMap) in the chain
+it is not checked).
 """
 function Volume(θ::PhysicalFields, dΩ; max_fraction::Real, field = nothing, scale = nothing)
   names = getfield(θ, :names)
@@ -207,12 +214,19 @@ function Volume(θ::PhysicalFields, dΩ; max_fraction::Real, field = nothing, sc
       field
   f in names || throw(ArgumentError("Volume: no field named $f; available: $(join(names, ", "))"))
   0 < max_fraction <= 1 || throw(ArgumentError("Volume: max_fraction must be in (0, 1], got $max_fraction"))
+  r, bnds, src = field_range(θ, f)
+  (r === nothing || r[1] >= -1e-12) || throw(ArgumentError(
+    "Volume: the physical field $f can be negative: it comes from the design field $src (bounds $bnds) through maps " *
+    "that give values in [$(_sig3(r[1])), $(_sig3(r[2]))]. A volume needs a material in [0, 1]: read a level set " *
+    "through an interface map (Ersatz() or Step()), or map the design to [0, 1] with a PointwiseMap"))
   vmax = Float64(max_fraction) * sum(∫(1.0)dΩ)
   scale = scale === nothing ? vmax : scale
   J = _VolumeValue(f, dΩ, vmax)
   DJ = θ -> NamedTuple{(f,)}((δ -> ∫(δ)dΩ,))
   Functional(J, θ; dJdθ = DJ, scale, linear = is_linear_field(θ, f))
 end
+
+_sig3(x) = string(round(x; sigdigits = 3))
 
 Volume(θ::PhysicalFields, dΩ::DesignMeasures; kwargs...) = Volume(θ, dΩ.domain; kwargs...)
 Volume(θ::Union{PhysicalFields,DesignFields}; kwargs...) =
@@ -323,6 +337,28 @@ function _seed!(θ, F::Functional, w, ctx)
   nothing
 end
 
+# the checks of the first derivative run in the optimisation, not in check_consistency (it reports, it does not throw)
+_checking(ctx) = !(ctx isa OptContext) || ctx.phase === :check
+
+# scale = :initial fixed at a first value at the level of rounding: Σ|∂F/∂zᵢ|(ubᵢ − lbᵢ), the change of the scaled
+# value across the bounds, is then enormous. Checked at the first derivative of each run (`factor`: 1/weight in a
+# sweep); marked as done only when it passes, so a second solve! after the error raises it again.
+function _check_initial_scale!(F::Functional, gz, factor, ctx)
+  _checking(ctx) && return nothing
+  F.scale_mode === :initial || (F.checked[] = true; return nothing)
+  lb, ub = get_bounds(get_optvariables(get_designfields(F.θ)))
+  length(gz) == length(lb) || (F.checked[] = true; return nothing)
+  ref = abs(factor) * sum(Broadcast.instantiate(Broadcast.broadcasted((g, l, u) -> abs(g) * (u - l), gz, lb, ub)))
+  isfinite(ref) || return nothing                              # a failed state: checked at the next derivative
+  ref > 1e8 && throw(ArgumentError(
+    "Functional: scale = :initial took the first value, " * @sprintf("%.3e", F.scale[]) * ", and it is at the level " *
+    "of rounding: moving z across its bounds changes the functional by about " * @sprintf("%.3e", ref * F.scale[]) *
+    " (the functional is about zero at the starting design). Give the scale explicitly: the typical size of the " *
+    "functional"))
+  F.checked[] = true
+  nothing
+end
+
 _reset_state!(F::Functional{FJ,FD,FU,Nothing}) where {FJ,FD,FU} = nothing
 _reset_state!(F::Functional) = (reset_adjoint!(F.S); nothing)
 
@@ -355,6 +391,7 @@ function functional_gradient!(gz, F::Functional, ctx)
   _pull_back!(θ, F, ctx)
   finish_sink!(gz, θ, ctx)
   gz ./= F.scale[]
+  F.checked[] || _check_initial_scale!(F, gz, 1.0, ctx)
   gz
 end
 
@@ -399,7 +436,18 @@ function _sweep!(gz, θ, Fs, w, ctx)
   _pull_back_all!(θ, Fs, ctx)
   finish_sink!(gz, θ, ctx)
   gz ./= sref
+  _unchecked_scales(Fs) && _check_scales!(Fs, w, gz, ctx)
   gz
+end
+
+# the check of scale = :initial in a sweep: only when one functional has a weight (gz is then its derivative × w)
+_unchecked_scales(Fs) = any(F -> F isa Functional && F.scale_mode === :initial && !F.checked[], Fs)
+function _check_scales!(Fs, w, gz, ctx)
+  count(!iszero, w) == 1 || return nothing
+  i = findfirst(!iszero, w)
+  F = Fs[i]
+  F isa Functional && !F.checked[] && _check_initial_scale!(F, gz, 1 / w[i], ctx)
+  nothing
 end
 
 # loops over the (heterogeneous) tuple of functionals, unrolled

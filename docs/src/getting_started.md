@@ -102,7 +102,9 @@ result = run_mbb()
   state (`dJdu = u -> (w -> ∫(…)dΩ)`, or `SelfAdjoint()` for the compliance, so `p = u` and no adjoint is solved) and
   to the physical fields (`dJdθ`, only if `J` reads them). HyperShape puts the signs. `Volume` is built in.
   `check_consistency` runs Taylor tests of every derivative and checks the declared dependencies: run it once on a
-  coarse mesh whenever you write a new derivative.
+  coarse mesh whenever you write a new derivative. `solve!` does not check them; its banner says whether
+  `check_consistency` was run on its functionals and passed, and a closing line marked ⚠ (instead of ✓) lists the reasons to
+  doubt a result and points to it.
 - **Solve.** `Optimization(objective = C, constraints = (volume = Vol,))` is the problem; `DensityMethod(SiMPL())` the
   method, with the lumped-mass metric of SiMPL by default (`metric = …` replaces it), or `DensityMethod(OC())`. `solve!` runs the common loop: `stop` criteria (here the stationarity measure of the SiMPL paper,
   relative to the first iteration), `continuation` of parameters in stages (β of the projection; any `Parameter` of

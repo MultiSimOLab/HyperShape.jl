@@ -1259,10 +1259,15 @@ same_history(a, b) = all(isequal(getproperty(a, c), getproperty(b, c)) for c in 
     prm[] = 2.0
     HyperShape.Operators.apply!(S2, nothing)
     @test HyperShape.Operators.num_solves(S2) == n0 + 1
-    # continued by Continuation
+    # continued by Continuation: a Parameter that nothing of the problem declares is an error (nothing would notice
+    # its change); declared by the objective (its parameters), it is continued
     prm[] = 1.0
-    r = solve!(q.problem, DensityMethod(OC()); maxiter = 6, verbose = 0, stop = nothing,
-               continuation = Continuation(p = prm => [1.0, 2.0, 3.0]; every = 2))
+    @test_throws r"the Parameter continued as p is not a dependency" solve!(q.problem, DensityMethod(OC()); maxiter = 6,
+      verbose = 0, stop = nothing, continuation = Continuation(p = prm => [1.0, 2.0, 3.0]; every = 2))
+    fq, dΩq = q.f, q.dΩ
+    Cq = Functional((u, θ) -> ∫(fq * u)dΩq, q.S; dJdu = SelfAdjoint(), fields = q.θ, scale = :initial, parameters = (prm,))
+    r = solve!(Optimization(q.z; objective = Cq, constraints = (volume = q.Vol,)), DensityMethod(OC()); maxiter = 6,
+               verbose = 0, stop = nothing, continuation = Continuation(p = prm => [1.0, 2.0, 3.0]; every = 2))
     @test r.history.continuation.p == [1.0, 1.0, 2.0, 2.0, 3.0, 3.0] && prm[] == 3.0
     @test_throws ArgumentError Continuation(p = prm => [1.0, NaN]; every = 2)
     # metric: a vector of weights or an object with metric_weights gives the same run as LumpedMass
@@ -1714,3 +1719,5 @@ same_history(a, b) = all(isequal(getproperty(a, c), getproperty(b, c)) for c in 
     @test occursin(r"solves: forward \d+, adjoint \d+, filter \d+, step \d+ · time", String(take!(io)))
   end
 end
+
+include("robustness.jl")

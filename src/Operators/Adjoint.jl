@@ -8,7 +8,10 @@
 Operator of an [`AdjointProblem`](@ref) for a forward state over a linear and symmetric `StaticLinearModel`: the adjoint is
 solved with the matrix and the factorisation of the forward model itself (no assembly and no factorisation for the
 adjoint, one back substitution per gradient). The forward model must be re-assembled by its own solve function (the
-default one does), because the adjoint solve overwrites its right-hand side vector.
+default one does), because the adjoint solve overwrites its right-hand side vector. With the default solve of the
+state, the symmetry is checked at the first adjoint solve of each `solve!` (`cᵀK⁻¹b = bᵀK⁻¹c` for two fixed vectors,
+two back substitutions, relative tolerance 1e-6 of `‖c‖‖K⁻¹b‖`, far above the rounding of a direct solver): a
+non-symmetric matrix is an error. With a solve function of the user (an iterative solver) it is not checked.
 """
 struct SymmetricState end
 
@@ -93,6 +96,7 @@ mutable struct AdjointCache{O,P,A,SE}
   self_weight::Float64        # Σ of the weights of the self-adjoint seeds (p = self_weight · u + K⁻ᵀ rhs)
   nsolves::Int                # adjoint solves done
   seen_state::Int             # version of the forward state at the last adjoint solve
+  symmetry_checked::Bool      # SymmetricState: the symmetry of the forward matrix was checked in this run (see solve!)
 end
 
 _adjoint_cache(::Nothing, model, deps) = nothing
@@ -120,7 +124,7 @@ function _adjoint_cache(a::AdjointProblem, model, deps)
     op = LinearOperator(a.op, _unique_deps((deps..., a.depends...)); solve)
     invalidate!(op)          # the matrix of the adjoint model was assembled before the state was solved
   end
-  AdjointCache(op, p, zeros(n), zeros(n), form_assembler(a.backend, U, V), a.sensitivity, false, 0.0, 0, -1)
+  AdjointCache(op, p, zeros(n), zeros(n), form_assembler(a.backend, U, V), a.sensitivity, false, 0.0, 0, -1, false)
 end
 
 """
@@ -188,9 +192,35 @@ end
 _solve_adjoint!(pv, ::Nothing, S, rhs, ctx) =
   throw(ArgumentError("AdjointProblem() without an operator: only SelfAdjoint functionals can read this state"))
 function _solve_adjoint!(pv, ::SymmetricState, S, rhs, ctx)
+  S.adjoint.symmetry_checked || _check_symmetric!(S, ctx)
   copyto!(pv, rhs)
   S.model(pv; Assembly = false)            # the factorisation of the forward model; writes the solution into pv
   pv
+end
+
+# SymmetricState() declares Kᵀ = K: checked at the first adjoint solve of each run (solve! clears the mark at its
+# start, so a resumed run and a second solve! check again), with two back substitutions of the forward factorisation,
+# cᵀK⁻¹b = bᵀK⁻¹c for two fixed vectors (the check of the filters in check_consistency); marked only when it passes.
+# Not in check_consistency itself, whose gradient test reports a wrong adjoint, and not with a solve function of the
+# user (an iterative solver may not reach the tolerance; the measured differences with LU are about 1e-16).
+function _check_symmetric!(S, ctx)
+  (ctx isa OptContext && ctx.phase !== :check) || return nothing
+  c = S.adjoint
+  S.solve === _solve_state_linear || (c.symmetry_checked = true; return nothing)
+  n = length(c.tmp)
+  b = [sin(1.7i) + 0.25 for i in 1:n]
+  d = [cos(2.3i) - 0.15 for i in 1:n]
+  x = S.model(copy(b); Assembly = false)
+  y = S.model(copy(d); Assembly = false)
+  s1, s2 = dot(d, x), dot(b, y)
+  ref = norm(d) * norm(x) + norm(b) * norm(y)
+  (isfinite(s1) && isfinite(s2) && abs(s1 - s2) > 1e-6 * ref) &&
+    throw(ArgumentError("AdjointProblem: SymmetricState() declares a symmetric forward matrix, but cᵀK⁻¹b = " *
+                        @sprintf("%.6e", s1) * " and bᵀK⁻¹c = " * @sprintf("%.6e", s2) * " for two vectors b, c " *
+                        "(relative difference " * @sprintf("%.1e", abs(s1 - s2) / ref) * "): the bilinear form is not " *
+                        "symmetric. Give an adjoint model with the transposed tangent: AdjointProblem(model_adj; sensitivity)"))
+  c.symmetry_checked = true
+  nothing
 end
 
 """
