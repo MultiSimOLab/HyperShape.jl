@@ -39,20 +39,21 @@ for (nx, ny) in ((60, 20), (150, 50))
   case = "MBB top88 $(nx)×$(ny)"
   # the run of Octave reproduces Fig. 3 (its last printed compliance, to the two decimals of the paper)
   global ok &= round(ref88.c[end], digits = 2) == FIG3[nx]
-  Jb88 = NaN
-  for (name, kw) in VARIANTS
+  # the references: Fig. 4, and the final design of top88.m evaluated with the elements of this problem (the
+  # evaluators of the problem, built without optimising: the same for every variant)
+  b = build_mbb(; base...)
+  J88, Jb88 = b.jdens(ref88.xPhys), b.jbin(ref88.xPhys)
+  V88 = sum(ref88.xPhys) / (nx * ny)
+  @printf("| %d×%d Andreassen et al. (2011), Fig. 4, PDE filter | %.2f | — | — | — | — | — | — | — |\n", nx, ny, FIG4[nx])
+  @printf("| %d×%d top88.m in Octave (density filter, ft = 2; Fig. 3: %.2f) | %.6g | — | %.6g | — | %.4f | %d | — | — |\n",
+          nx, ny, FIG3[nx], J88, Jb88, V88, ref88.iterations)
+  push!(rows, reference_row(case, "Andreassen et al. (2011), Fig. 4, PDE density filter (published)"; J = FIG4[nx]))
+  push!(rows, reference_row(case, "top88.m in Octave 9.1, density filter ft = 2, rmin = $(0.04nx) (Fig. 3: $(FIG3[nx]))";
+                            J = J88, J_bin = Jb88, cells = ref88.xPhys, n = b.n, hcell = b.hcell, V = V88,
+                            iterations = ref88.iterations))
+  for (k, (name, kw)) in enumerate(VARIANTS)
     c = mbb(; base..., kw...)
-    if isnan(Jb88)   # the references: Fig. 4, and the final design of top88.m evaluated with the elements of this problem
-      J88, Jb88 = c.jdens(ref88.xPhys), c.jbin(ref88.xPhys)
-      V88 = sum(ref88.xPhys) / (nx * ny)
-      @printf("| %d×%d Andreassen et al. (2011), Fig. 4, PDE filter | %.2f | — | — | — | — | — | — | — |\n", nx, ny, FIG4[nx])
-      @printf("| %d×%d top88.m in Octave (density filter, ft = 2; Fig. 3: %.2f) | %.6g | — | %.6g | — | %.4f | %d | — | — |\n",
-              nx, ny, FIG3[nx], J88, Jb88, V88, ref88.iterations)
-      push!(rows, reference_row(case, "Andreassen et al. (2011), Fig. 4, PDE density filter (published)"; J = FIG4[nx]))
-      push!(rows, reference_row(case, "top88.m in Octave 9.1, density filter ft = 2, rmin = $(0.04nx) (Fig. 3: $(FIG3[nx]))";
-                                J = J88, J_bin = Jb88, cells = ref88.xPhys, n = c.n, hcell = c.hcell, V = V88,
-                                iterations = ref88.iterations))
-      # the figure: the two designs read as 0/1 and the histories of the compliance
+    if k == 1        # the figure: top88 beside the first variant (P0, cell mean, OC as top88), designs read as 0/1
       h = c.result.history
       Jh = h.objective[1:h.n]
       it = max(length(ref88.c), length(Jh) + 1)

@@ -11,7 +11,7 @@ and the rule for comparing methods, and collects the tables of the cases that ex
 
 ```
 julia --project=validation -e 'using Pkg; Pkg.instantiate()'
-julia --project=validation -t 4 validation/run_all.jl                    # every case, about 17 min
+julia --project=validation -t 4 validation/run_all.jl                    # every case, about 29 min
 julia --project=validation -t 4 validation/run_all.jl mbb_top88 bridge_takezawa   # some of them
 ```
 
@@ -60,7 +60,12 @@ measure is `J_bin`, the same problem evaluated with the design read as 0/1 per c
   the double well (the default reproduces 23.3 within 2.6 %);
 - **between methods** of HyperShape on the same mesh, and against another code or method run on the same mesh
   (top88.m with its convolution density filter, `ft = 2`, against the Helmholtz filter with `r = rmin/(2√3)`;
-  levelset88): `J_bin` within **5 %**.
+  levelset88): `J_bin` within **5 %**. On the MBB beam with every method the reference is the run of density SiMPL
+  with a P0 design (the method whose published values the bank reproduces; one run rather than the median, so that
+  adding a method does not move the reference);
+- **under refinement**, with the lengths (filter radius, τ), loads and volume in domain units on h, h/2 and h/4: between
+  h/2 and h/4, `J_bin` within **1 %**, the same number of interior holes and the iterations within ± 25 % (the run on
+  h/4 is the reference of the row).
 
 Each script checks its own rule and exits with code 1 when it does not hold (the 3D cantilever and the mesh study of
 the double well have no reference value: their checks are consistency, symmetry, convergence and volume, and J in
@@ -71,7 +76,8 @@ the measured intervals).
 The cases that exist today, with their rows of the fixed table (`LUSolver`, backend `:compiled`; the discussion of
 each case is on the [Validation](validation.md) page). The first row of the top88 and levelset88 tables is the
 reference code; "–" marks what a row does not have. The SVG figures of the designs beside their reference
-(`mbb_top88_<mesh>.svg`, `otomori_levelset88.svg`) are written to the results folder.
+(`mbb_top88_<mesh>.svg`, `otomori_levelset88.svg`, `mbb_methods.svg`, `mbb_kim2020.svg`, `mesh_study_<problem>.svg`)
+are written to the results folder; those of the last three cases are shown below.
 
 ### MBB beam against top88 (Andreassen et al. 2011)
 
@@ -125,10 +131,10 @@ Published J = 23.3 at 100 iterations, compared on J within 3 % (the tolerance de
 
 | case | variant | J | J_bin | ref | vs ref | V | V_bin | grey | perimeter | holes | iterations | solves state/adjoint/filter/step | time (s) | time ÷ state solves (s) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| bridge Takezawa 200×100 | RD double well, method default, seed takezawa | 23.6684 | 22.0839 | 23.3 | +1.58 % (J) | 0.3000 | 0.3034 | 0.100 | 18.95 | 9 | 100 (maxiter) | 101/0/0/388 | 11.0 | 0.109 |
-| bridge Takezawa 200×100 | RD double well, method default, seed hex | 23.8995 | 21.9336 | 23.3 | +2.57 % (J) | 0.3000 | 0.3105 | 0.087 | 16.6 | 6 | 100 (maxiter) | 101/0/0/396 | 10.9 | 0.108 |
-| bridge Takezawa 200×100 | RD double well, method takezawa2010, seed takezawa | 23.6144 | 21.6804 | 23.3 | +1.35 % (J) | 0.3001 | 0.3072 | 0.104 | 19.73 | 9 | 100 (maxiter) | 101/0/0/0 | 11.0 | 0.108 |
-| bridge Takezawa 200×100 | RD double well, method takezawa2010, seed hex | 23.6614 | 21.5482 | 23.3 | +1.55 % (J) | 0.3001 | 0.3083 | 0.108 | 20.86 | 8 | 100 (maxiter) | 101/0/0/0 | 11.0 | 0.109 |
+| bridge Takezawa 200×100 | reaction–diffusion double well, method default, seed takezawa | 23.6684 | 22.0839 | 23.3 | +1.58 % (J) | 0.3000 | 0.3034 | 0.100 | 18.95 | 9 | 100 (maxiter) | 101/0/0/388 | 11.0 | 0.109 |
+| bridge Takezawa 200×100 | reaction–diffusion double well, method default, seed hex | 23.8995 | 21.9336 | 23.3 | +2.57 % (J) | 0.3000 | 0.3105 | 0.087 | 16.6 | 6 | 100 (maxiter) | 101/0/0/396 | 10.9 | 0.108 |
+| bridge Takezawa 200×100 | reaction–diffusion double well, method takezawa2010, seed takezawa | 23.6144 | 21.6804 | 23.3 | +1.35 % (J) | 0.3001 | 0.3072 | 0.104 | 19.73 | 9 | 100 (maxiter) | 101/0/0/0 | 11.0 | 0.108 |
+| bridge Takezawa 200×100 | reaction–diffusion double well, method takezawa2010, seed hex | 23.6614 | 21.5482 | 23.3 | +1.55 % (J) | 0.3001 | 0.3083 | 0.108 | 20.86 | 8 | 100 (maxiter) | 101/0/0/0 | 11.0 | 0.109 |
 
 ### Cantilever 2 × 1 with the double well: mesh independence
 
@@ -136,9 +142,9 @@ No reference; J within ±2.7 % of the value on 200 × 100. `validation/mesh_doub
 
 | case | variant | J | J_bin | ref | vs ref | V | V_bin | grey | perimeter | holes | iterations | solves state/adjoint/filter/step | time (s) | time ÷ state solves (s) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| cantilever 2×1 double well 100×50 | RD double well, κ = 1e-5, T = 25, seed :hex | 2.5582 | 2.43937 | – | – | 0.5000 | 0.5052 | 0.114 | 12.16 | 6 | 92 (converged, all) | 93/0/0/181 | 2.7 | 0.0293 |
-| cantilever 2×1 double well 200×100 | RD double well, κ = 1e-5, T = 25, seed :hex | 2.49332 | 2.41558 | – | – | 0.5000 | 0.5033 | 0.070 | 13.88 | 8 | 75 (converged, all) | 76/0/0/371 | 7.9 | 0.105 |
-| cantilever 2×1 double well 400×200 | RD double well, κ = 1e-5, T = 25, seed :hex | 2.42552 | 2.3795 | – | – | 0.5001 | 0.5004 | 0.049 | 16.92 | 14 | 100 (converged, all) | 101/0/0/1905 | 48.1 | 0.476 |
+| cantilever 2×1 double well 100×50 | reaction–diffusion double well, κ = 1e-5, T = 25, seed :hex | 2.5582 | 2.43937 | – | – | 0.5000 | 0.5052 | 0.114 | 12.16 | 6 | 92 (converged, all) | 93/0/0/181 | 2.7 | 0.0293 |
+| cantilever 2×1 double well 200×100 | reaction–diffusion double well, κ = 1e-5, T = 25, seed :hex | 2.49332 | 2.41558 | – | – | 0.5000 | 0.5033 | 0.070 | 13.88 | 8 | 75 (converged, all) | 76/0/0/371 | 7.9 | 0.105 |
+| cantilever 2×1 double well 400×200 | reaction–diffusion double well, κ = 1e-5, T = 25, seed :hex | 2.42552 | 2.3795 | – | – | 0.5001 | 0.5004 | 0.049 | 16.92 | 14 | 100 (converged, all) | 101/0/0/1905 | 48.1 | 0.476 |
 
 ### Cantilever of levelset88 (Otomori et al. 2015), 80 × 64
 
@@ -147,4 +153,94 @@ levelset88 run in Octave 9.1, another method on the same mesh: rule between meth
 | case | variant | J | J_bin | ref | vs ref | V | V_bin | grey | perimeter | holes | iterations | solves state/adjoint/filter/step | time (s) | time ÷ state solves (s) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | cantilever levelset88 80×64 | levelset88 in Octave 9.1, stop of Otomori (reference; its elements: mean nodal φ > 0) | 534.949 | 534.949 | – | – | 0.4996 | 0.4996 | 0.000 | 722 | 8 | 112 | – | – | – |
-| cantilever levelset88 80×64 | RD V1, Ersatz(), :physical, phi_bc = :zero_boundary | 519.405 | 531.802 | 534.949 | -0.59 % (J_bin) | 0.5001 | 0.4996 | 0.060 | 598 | 5 | 128 (converged, all) | 129/0/0/128 | 7.5 | 0.0584 |
+| cantilever levelset88 80×64 | reaction–diffusion level set, Ersatz(), phi_bc = :zero_boundary | 519.405 | 531.802 | 534.949 | -0.59 % (J_bin) | 0.5001 | 0.4996 | 0.060 | 598 | 5 | 128 (converged, all) | 129/0/0/128 | 7.5 | 0.0584 |
+
+### MBB beam: one problem, every method
+
+One problem with physical parameters, solved with the six methods of the bank; only the block of design variables and
+the method change between the runs. The half MBB beam (0, 3) × (0, 1), plane stress, E = 1, ν = 0.3, Emin = 1e-3; a
+total force (0, −1) spread over x ≤ 0.075 of the top, symmetry on x = 0, a roller on x ≥ 2.925 of the bottom (the
+widths are multiples of the cell size on every mesh of the bank: checked); volume fraction 0.5; mesh 240 × 80. The
+Helmholtz filter radius `rmin = 0.06` (density) and the diffusion `τ = 2e-4` (reaction–diffusion) are in domain units.
+The methods (`BENCH_METHODS` in `validation/common/problems.jl`): density OC and density SiMPL, each with a P0 and a P1
+design (the filtered density, SIMP p = 3, no projection), the reaction–diffusion level set (φ ∈ [−1, 1] read through
+`Ersatz()`, `E = Emin + (1 − Emin) χ`) and the reaction–diffusion density (φ ∈ [0, 1], SIMP); every run with its
+default stop. Rule between methods: `J_bin` within 5 % of density SiMPL, P0. `validation/mbb_methods.jl`.
+
+Apple M5 Max, 4 threads, Julia 1.13.0 · commit b5210b6+dirty · 2026-11-29 11:24.
+
+| case | variant | J | J_bin | ref | vs ref | V | V_bin | grey | perimeter | holes | iterations | solves state/adjoint/filter/step | time (s) | time ÷ state solves (s) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| MBB 240×80 | density OC, P0 | 186.686 | 165.806 | 165.571 | +0.14 % (J_bin) | 0.5000 | 0.5044 | 0.222 | 15.58 | 6 | 56 (converged, objective_range) | 57/0/113/0 | 8.6 | 0.151 |
+| MBB 240×80 | density OC, P1 | 186.707 | 164.12 | 165.571 | -0.88 % (J_bin) | 0.5000 | 0.5090 | 0.225 | 15.63 | 6 | 74 (converged, objective_range) | 75/0/149/0 | 10.3 | 0.137 |
+| MBB 240×80 | density SiMPL, P0 (reference) | 185.212 | 165.571 | 165.571 | +0.00 % (J_bin) | 0.5000 | 0.5044 | 0.207 | 14.65 | 5 | 43 (converged, objective_range) | 48/0/91/0 | 7.6 | 0.159 |
+| MBB 240×80 | density SiMPL, P1 | 185.4 | 164.822 | 165.571 | -0.45 % (J_bin) | 0.5000 | 0.5058 | 0.209 | 14.5 | 4 | 51 (converged, objective_range) | 56/0/107/0 | 8.8 | 0.157 |
+| MBB 240×80 | reaction–diffusion level set, Ersatz() | 160.35 | 162.197 | 165.571 | -2.04 % (J_bin) | 0.5000 | 0.5008 | 0.040 | 17.68 | 7 | 67 (converged, all) | 68/0/0/67 | 10.9 | 0.16 |
+| MBB 240×80 | reaction–diffusion density | 171.255 | 164.032 | 165.571 | -0.93 % (J_bin) | 0.4999 | 0.5011 | 0.091 | 12.68 | 3 | 151 (converged, all) | 152/0/0/151 | 18.1 | 0.119 |
+
+![The six designs of the MBB beam 240 × 80 read as 0/1, the reference (density SiMPL, P0) first](assets/benchmarks/mbb_methods.svg)
+
+The objectives that the methods optimise differ by 16 % (160.4 for the level set with its cut cells to 186.7 for OC
+with its grey material); read as 0/1 the six designs are within 2.2 % (`J_bin` from −2.04 % to +0.14 % of the
+reference): the rule holds with a margin of about 3 points. The level set ends with the most holes (7) and the lowest
+`J_bin`; the reaction–diffusion density needs the most iterations (151).
+
+### Half MBB beam of Kim et al. (2020), loop 1
+
+The first stage of Kim, Kim, Choi and Yoon (2020, *Struct. Multidiscip. Optim.* 62:439–455), the reaction–diffusion
+density with the settings of the paper (`KIM2020`, `validation/common/presets.jl`). From the paper (Listings 4 and 5,
+the appendix and Table 4, checked in the PDF): (0, 3) × (0, 1), plane strain (λ = Eν/((1 + ν)(1 − 2ν))), E₀ = 2e11,
+ν = 0.33, p = 3, u₁ = 0 on the left side, u₂ = 0 on the bottom for x ≥ L − L/160, f = (0, −1e4) on the top for
+x ≤ L/160, φ₀ = 0.5, volume 0.45, κ = 1e-3 |Ω|, Δt = 0.1, the augmented Lagrangian with q₀ = 0, r₀ = 0.2, γ = 1.025,
+the stop max |Δφ| ≤ 0.01; φ in P2 and u in P1 on 9 472 unstructured triangles. **Table 4, loop 1: 132 iterations,
+compliance 3.49e-5, grey 18.68 %.** Here: E = 1, f = 1 (their compliance is ours times f²/E₀ = 5e-4, so 3.49e-5 is
+0.0698), φ in P1 and u in Q1 on the Cartesian meshes 160 × 53 (the load is one cell wide) and 320 × 106,
+Emin = 1e-9 (theirs, 1e-3 Pa, is 5e-15 E₀), `τ = 1e-3`, `StopCriteria(change_tol = 0.01)`. The rule of a published
+value with another discretisation: J within 5 %. `validation/mbb_kim2020.jl`.
+
+Apple M5 Max, 4 threads, Julia 1.13.0 · commit b5210b6+dirty · 2026-11-29 11:25.
+
+| case | variant | J | J_bin | ref | vs ref | V | V_bin | grey | perimeter | holes | iterations | solves state/adjoint/filter/step | time (s) | time ÷ state solves (s) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| MBB Kim 2020 | Kim et al. (2020), table 4, loop 1: φ P2, 9 472 triangles (published: 3.49e-5 in their units, grey of the field 18.68 %) | 0.0698 | – | – | – | – | – | – | – | – | 132 | – | – | – |
+| MBB Kim 2020 160×53 | reaction–diffusion density, KIM2020, φ P1, change_tol = 0.01 (grey of the field 17.53 %) | 0.0695349 | 0.0620959 | 0.0698 | -0.38 % (J) | 0.4499 | 0.4532 | 0.180 | 11.56 | 2 | 126 (converged, change_tol) | 127/0/0/126 | 7.7 | 0.0609 |
+| MBB Kim 2020 320×106 | reaction–diffusion density, KIM2020, φ P1, change_tol = 0.01 (grey of the field 17.19 %) | 0.0695808 | 0.0621684 | 0.0698 | -0.31 % (J) | 0.4500 | 0.4532 | 0.173 | 11.56 | 2 | 118 (converged, change_tol) | 119/0/0/118 | 20.0 | 0.168 |
+
+![The design on 160 × 53 read as 0/1 and the histories of the compliance against the published value at its iteration](assets/benchmarks/mbb_kim2020.svg)
+
+The first stage of Kim et al. is reproduced within 0.4 % (−0.38 % on 160 × 53, −0.31 % on 320 × 106), with 126 and
+118 iterations against their 132 and a grey of the field of 17.5 % and 17.2 % against their 18.68 % (P1 against their
+P2 on another mesh; the iterations and the grey are reported, without a rule).
+
+### Mesh study (h, h/2, h/4)
+
+The MBB beam above (`rmin = 0.06`) on 120 × 40, 240 × 80 and 480 × 160, and the cantilever (0, 2) × (0, 1) clamped on
+x = 0 with a unit traction (0, −1) on x = 2, |y − ½| ≤ 0.1 (plane stress, ν = 0.3, volume fraction 0.5,
+`rmin = 0.048`) on 100 × 50, 200 × 100 and 400 × 200, with density SiMPL (P0) and the reaction–diffusion level set;
+`τ = 2e-4`, Emin = 1e-3, loads and volume the same on every mesh. Rule (between h/2 and h/4): `J_bin` within 1 %, the
+same number of holes, iterations within ± 25 %; the run on h/4 is the reference of each row. `validation/mesh_study.jl`.
+
+Apple M5 Max, 4 threads, Julia 1.13.0 · commit b5210b6+dirty · 2026-11-29 11:31.
+
+| case | variant | J | J_bin | ref | vs ref | V | V_bin | grey | perimeter | holes | iterations | solves state/adjoint/filter/step | time (s) | time ÷ state solves (s) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| MBB 120×40 | density SiMPL, P0 | 185.607 | 166.511 | 165.298 | +0.73 % (J_bin) | 0.5000 | 0.5054 | 0.206 | 12.88 | 3 | 37 (converged, objective_range) | 42/0/79/0 | 4.4 | 0.105 |
+| MBB 240×80 | density SiMPL, P0 | 185.212 | 165.571 | 165.298 | +0.17 % (J_bin) | 0.5000 | 0.5044 | 0.207 | 14.65 | 5 | 43 (converged, objective_range) | 48/0/91/0 | 4.5 | 0.0938 |
+| MBB 480×160 | density SiMPL, P0 (h/4: reference) | 185.444 | 165.298 | 165.298 | +0.00 % (J_bin) | 0.5000 | 0.5041 | 0.206 | 14.89 | 5 | 47 (converged, objective_range) | 57/0/104/0 | 21.6 | 0.379 |
+| MBB 120×40 | reaction–diffusion level set, Ersatz() | 161.394 | 167.401 | 161.924 | +3.38 % (J_bin) | 0.5000 | 0.4975 | 0.070 | 15.53 | 5 | 74 (converged, all) | 75/0/0/74 | 6.0 | 0.0801 |
+| MBB 240×80 | reaction–diffusion level set, Ersatz() | 160.35 | 162.197 | 161.924 | +0.17 % (J_bin) | 0.5000 | 0.5008 | 0.040 | 17.68 | 7 | 67 (converged, all) | 68/0/0/67 | 7.1 | 0.105 |
+| MBB 480×160 | reaction–diffusion level set, Ersatz() (h/4: reference) | 160.934 | 161.924 | 161.924 | +0.00 % (J_bin) | 0.5000 | 0.4995 | 0.020 | 17.71 | 7 | 69 (converged, all) | 70/0/0/69 | 28.1 | 0.402 |
+| cantilever 2×1 100×50 | density SiMPL, P0 | 2.70416 | 2.4331 | 2.40438 | +1.19 % (J_bin) | 0.5000 | 0.5032 | 0.185 | 10.16 | 3 | 34 (converged, objective_range) | 37/0/71/0 | 4.1 | 0.111 |
+| cantilever 2×1 200×100 | density SiMPL, P0 | 2.68632 | 2.41518 | 2.40438 | +0.45 % (J_bin) | 0.5000 | 0.5018 | 0.173 | 10.5 | 3 | 33 (converged, objective_range) | 36/0/69/0 | 3.7 | 0.103 |
+| cantilever 2×1 400×200 | density SiMPL, P0 (h/4: reference) | 2.68144 | 2.40438 | 2.40438 | +0.00 % (J_bin) | 0.5000 | 0.5018 | 0.170 | 10.52 | 3 | 34 (converged, objective_range) | 37/0/71/0 | 15.4 | 0.417 |
+| cantilever 2×1 100×50 | reaction–diffusion level set, Ersatz() | 2.38004 | 2.44002 | 2.39527 | +1.87 % (J_bin) | 0.5000 | 0.4988 | 0.067 | 12.8 | 6 | 68 (converged, all) | 69/0/0/68 | 5.8 | 0.0837 |
+| cantilever 2×1 200×100 | reaction–diffusion level set, Ersatz() | 2.38044 | 2.40961 | 2.39527 | +0.60 % (J_bin) | 0.4999 | 0.4990 | 0.033 | 12.98 | 6 | 64 (converged, all) | 65/0/0/64 | 8.3 | 0.128 |
+| cantilever 2×1 400×200 | reaction–diffusion level set, Ersatz() (h/4: reference) | 2.38388 | 2.39527 | 2.39527 | +0.00 % (J_bin) | 0.4999 | 0.5000 | 0.016 | 12.76 | 6 | 57 (converged, all) | 58/0/0/57 | 25.2 | 0.435 |
+
+![MBB beam: rows, methods; columns, h, h/2 and h/4 (the reference of the rule)](assets/benchmarks/mesh_study_mbb.svg)
+
+![Cantilever: rows, methods; columns, h, h/2 and h/4 (the reference of the rule)](assets/benchmarks/mesh_study_cantilever.svg)
+
+Between h/2 and h/4 every row holds the rule: `J_bin` +0.17 % (MBB, both methods), +0.45 % (cantilever, density SiMPL)
+and +0.60 % (cantilever, level set), the same holes (5, 7, 3 and 6) and iterations within 12 %. On the coarsest mesh
+the differences are larger (up to +3.4 % for the level set on the MBB 120 × 40, whose design has fewer holes).

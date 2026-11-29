@@ -20,7 +20,7 @@ Js = Float64[]
 rows = []
 for nx in (100, 200, 400)
   c = cantilever_dw(; nx, κ = 1e-5)
-  push!(rows, report_row("cantilever 2×1 double well $(nx)×$(nx ÷ 2)", "RD double well, κ = 1e-5, T = 25, seed :hex", c))
+  push!(rows, report_row("cantilever 2×1 double well $(nx)×$(nx ÷ 2)", "reaction–diffusion double well, κ = 1e-5, T = 25, seed :hex", c))
   r = c.result
   J = r.objective
   push!(Js, J)

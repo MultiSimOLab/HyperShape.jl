@@ -21,7 +21,7 @@ ok = true
 rows = []
 for method in (:default, :takezawa2010), seed in (:takezawa, :hex)
   b = bridge(; nx = 200, seed, method, maxiter = 100)
-  push!(rows, report_row("bridge Takezawa 200×100", "RD double well, method $method, seed $seed", b; ref = 23.3))
+  push!(rows, report_row("bridge Takezawa 200×100", "reaction–diffusion double well, method $method, seed $seed", b; ref = 23.3))
   J = b.result.objective
   e = J / 23.3 - 1
   @printf("| %s | %s | %.4f | %+.2f %% | %.5f | %d | %.4f | %.1f s |\n", method, seed, J, 100e, b.volume, b.holes,

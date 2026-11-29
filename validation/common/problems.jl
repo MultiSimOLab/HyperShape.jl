@@ -1,14 +1,19 @@
 # The problems of the validation cases (shared by the scripts of validation/ and by test/Validation; included by
-# common.jl, not a library).
+# common.jl, not a library). Each problem has a `build_*` function, which builds it (spaces, weak forms, functionals,
+# the `Optimization`) with its evaluators (`cells()`, `jbin`, …) without optimising, and `run_case(b, method)` optimises
+# it; the short functions below do both, as the scripts of the existing cases use them.
 #
-#   mbb(; case = :top88 | :simpl, …)  half MBB beam, SIMP, against top88 (Andreassen et al. 2011, data/top88)
-#                                     and against SiMPL (Kim, Lazarov, Surowiec, Keith, arXiv:2411.19421)
-#   cantilever3d(; …)                 3D cantilever (close to top3d), no published value: runs, Taylor tests, symmetry
-#   bridge(; …)                       the bridge of Takezawa et al. (2010) with the double well (ReactionDiffusion +
-#                                     DoubleWell): J = 23.3 published at 100 iterations
-#   cantilever_dw(; …)                the cantilever 2 × 1 with the double well from hole_seed (mesh independence)
+#   build_mbb, mbb(; case = :top88 | :simpl, …)   half MBB beam, SIMP, against top88 (Andreassen et al. 2011, data/top88)
+#                                                  and against SiMPL (Kim, Lazarov, Surowiec, Keith, arXiv:2411.19421)
+#   build_cantilever3d, cantilever3d(; …)          3D cantilever (close to top3d), no published value
+#   build_bridge, bridge(; …)                      the bridge of Takezawa et al. (2010) with the double well
+#                                                  (ReactionDiffusion + DoubleWell): J = 23.3 published at 100 iterations
+#   build_cantilever_dw, cantilever_dw(; …)        the cantilever 2 × 1 with the double well from hole_seed
+#   build_compliance(; problem, design, …)         the compliance benchmarks with physical parameters (MBB beam with
+#                                                  every method, the first stage of Kim et al. 2020, the mesh study):
+#                                                  one problem, several blocks of design variables (BENCH_METHODS)
 #
-# Each returns a named tuple with the result of `solve!`, the cell means of the physical density and what the fixed
+# A run returns a named tuple with the result of `solve!`, the cell means of the physical field and what the fixed
 # report table needs (`cells`, `n`, `hcell`, `vf`, `jbin`: see report.jl and measures.jl).
 # tag the vertices and edges whose vertices all satisfy `pred` (a roller on part of an edge)
 function tag_faces!(model, name, pred)
@@ -36,10 +41,10 @@ design_space(model, order) = order == 0 ? TestFESpace(model, ReferenceFE(lagrang
                                           TestFESpace(model, ReferenceFE(lagrangian, Float64, 1); conformity = :H1)
 
 """
-    mbb(; case, nx, ny, order = 0, opt = OC(), vf, rmin, Emin, maxiter = 2000, stop = :default, cellmean = false,
-        sensitivity = :exact, check = false, verbose = 0)
+    build_mbb(; case, nx, ny, order = 0, vf, rmin, Emin, cellmean = false, sensitivity = :exact, init = vf)
 
-Half MBB beam with SIMP (p = 3, ν = 0.3), Helmholtz filter, no projection, volume of the physical density.
+Builds the half MBB beam with SIMP (p = 3, ν = 0.3), Helmholtz filter, no projection, volume of the physical density,
+without optimising (`run_case` optimises it).
 - `case = :top88`: (0, nx)×(0, ny), h = 1, plane stress, unit point load at the top-left node (the traction dual to the
   corner shape function on the first top edge), roller at the bottom-right node. With `cellmean = true` the
   formulation is that of top88 with the PDE filter.
@@ -47,11 +52,13 @@ Half MBB beam with SIMP (p = 3, ν = 0.3), Helmholtz filter, no projection, volu
   bottom edge for x > 3 − 1/32 (the MBB2 problem of the authors' code).
 `sensitivity = :authors` replaces the exact derivative of the compliance by the one of the SiMPL code
 (dohyun-cse/mfem, `topopt.cpp`), which halves the shear term: `λ tr(ε)² + μ ε:ε` instead of `λ tr(ε)² + 2μ ε:ε`.
-`stop = :default` uses the default criteria of `solve!`. With `check = true` returns the report of
-`check_consistency` instead of optimising.
+`init`: a number or a function of the design space giving the initial values.
+Returns the problem and its evaluators: `problem`, `C`, `Vol`, `θ`, `dΩ`, `cells()` (the cell means of the physical
+density at the current design), `jbin` (`J_bin` of a design given by its cells, measures.jl), `jdens` (the objective
+of a design given by one density per cell), `method(opt)` (the `DensityMethod` of the case), `monitors` and what the
+report table needs (`n`, `hcell`, `vf`).
 """
-function mbb(; case, nx, ny, order = 0, opt = OC(), vf, rmin, Emin, maxiter = 2000, stop = :default, cellmean = false,
-             sensitivity = :exact, check = false, verbose = 0)
+function build_mbb(; case, nx, ny, order = 0, vf, rmin, Emin, cellmean = false, sensitivity = :exact, init = vf)
   Lx, Ly = case === :top88 ? (Float64(nx), Float64(ny)) : (3.0, 1.0)
   h = Lx / nx
   model = CartesianDiscreteModel((0, Lx, 0, Ly), (nx, ny))
@@ -65,7 +72,7 @@ function mbb(; case, nx, ny, order = 0, opt = OC(), vf, rmin, Emin, maxiter = 20
   Γ = BoundaryTriangulation(model; tags = "top")
   dΓ = Measure(Γ, 2)
   Vρ = design_space(model, order)
-  init = check ? [0.2 + 0.3 * abs(sin(2.3i)) for i in 1:num_free_dofs(Vρ)] : vf
+  init isa Function && (init = init(Vρ))
   z, x, θ = single_field_design(:ρ, Vρ; bounds = (0.0, 1.0), init, map = density_chain(dΩ, rmin; cellmean))
   ν = 0.3
   λ = case === :top88 ? ν / (1 - ν^2) : ν / ((1 + ν) * (1 - 2ν))
@@ -89,17 +96,44 @@ function mbb(; case, nx, ny, order = 0, opt = OC(), vf, rmin, Emin, maxiter = 20
         adjoint = AdjointProblem(sensitivity = (u, p) -> (δ -> ∫((dE ∘ θ.ρ) * (ε(p) ⊙ (σd ∘ ε(u))) * δ)dΩ)))
   C = Functional(J, S; dJdu = SelfAdjoint(), scale = 1.0)
   Vol = Volume(θ, dΩ; max_fraction = vf)
-  check && return check_consistency(C, Vol)
   problem = Optimization(z; objective = C, constraints = (volume = Vol,))
-  method = DensityMethod(opt; metric = LumpedMass(dΩ))     # OC uses it only for the stationarity measure
-  kw = stop === :default ? (;) : (; stop)
-  t = @elapsed r = solve!(problem, method; maxiter, verbose, monitors = (grey = Grey(θ, dΩ),), kw...)
-  ρ = cell_means(θ, dΩ, h * Ly / ny)
   form = (Eh, u, v) -> ∫(Eh * (ε(v) ⊙ (σ ∘ ε(u))))dΩ
   V0 = design_space(model, 0)
   jbin = binary_evaluator(form, l, U, V, V0; Emin)
   jdens = density_evaluator(form, l, U, V, V0; Emin)          # J of a design given by one density per cell
-  (; result = r, time = t, ρ, nx, ny, cells = ρ, n = (nx, ny), hcell = (h, Ly / ny), vf, jbin, jdens)
+  cells = () -> cell_means(θ, dΩ, h * Ly / ny)
+  method = opt -> DensityMethod(opt; metric = LumpedMass(dΩ))     # OC uses it only for the stationarity measure
+  (; problem, C, Vol, z, θ, dΩ, cells, jbin, jdens, method, monitors = (grey = Grey(θ, dΩ),), nx, ny, n = (nx, ny),
+     hcell = (h, Ly / ny), vf)
+end
+
+"""
+    run_case(b, method; maxiter, verbose = 0, stop = :default, monitors = b.monitors, kwargs...)
+
+Optimises the problem `b.problem` of a case built by a `build_*` function with `method` (`stop = :default`: the
+default criteria of `solve!`; other keywords go to `solve!`). Returns `b` with `result`, `time` (seconds of `solve!`)
+and `cells` (the cell means of the physical field at the final design, a vector) in place of the function.
+"""
+function run_case(b, method; maxiter, verbose = 0, stop = :default, monitors = b.monitors, kwargs...)
+  kw = stop === :default ? (;) : (; stop)
+  t = @elapsed r = solve!(b.problem, method; maxiter, verbose, monitors, kw..., kwargs...)
+  merge(b, (; result = r, time = t, cells = b.cells()))
+end
+
+"""
+    mbb(; case, nx, ny, order = 0, opt = OC(), vf, rmin, Emin, maxiter = 2000, stop = :default, cellmean = false,
+        sensitivity = :exact, check = false, verbose = 0)
+
+`build_mbb` and `run_case` with `DensityMethod(opt)`; the cell means are also in `ρ`. With `check = true` returns
+the report of `check_consistency` (from a non-uniform design) instead of optimising.
+"""
+function mbb(; case, nx, ny, order = 0, opt = OC(), vf, rmin, Emin, maxiter = 2000, stop = :default, cellmean = false,
+             sensitivity = :exact, check = false, verbose = 0)
+  init = check ? (V -> [0.2 + 0.3 * abs(sin(2.3i)) for i in 1:num_free_dofs(V)]) : vf
+  b = build_mbb(; case, nx, ny, order, vf, rmin, Emin, cellmean, sensitivity, init)
+  check && return check_consistency(b.C, b.Vol)
+  c = run_case(b, b.method(opt); maxiter, verbose, stop)
+  merge(c, (; ρ = c.cells))
 end
 
 """
@@ -118,14 +152,14 @@ function top88_reference(nx, ny)
 end
 
 """
-    cantilever3d(; n = (24, 12, 12), order = 0, opt = OC(), vf = 0.3, maxiter = 300, stop = :default, check = false,
-                 verbose = 0)
+    build_cantilever3d(; n = (24, 12, 12), order = 0, vf = 0.3, init = vf)
 
 3D cantilever (0, 2)×(0, 1)×(0, 1), clamped at x = 0, downward traction on the bottom strip (z < h) of the face x = 2
-(a strip of height h, close to top3d); SIMP p = 3, Emin = 1e-9, ν = 0.3, Helmholtz filter with rmin = 2.5h, no projection, volume fraction `vf`.
+(a strip of height h, close to top3d); SIMP p = 3, Emin = 1e-9, ν = 0.3, Helmholtz filter with rmin = 2.5h, no
+projection, volume fraction `vf`. Builds the problem without optimising; returns what `build_mbb` returns (no
+`jdens`).
 """
-function cantilever3d(; n = (24, 12, 12), order = 0, opt = OC(), vf = 0.3, maxiter = 300, stop = :default,
-                      check = false, verbose = 0)
+function build_cantilever3d(; n = (24, 12, 12), order = 0, vf = 0.3, init = vf)
   model = CartesianDiscreteModel((0, 2, 0, 1, 0, 1), n)
   h = 2 / n[1]
   labels = get_face_labeling(model)
@@ -136,7 +170,7 @@ function cantilever3d(; n = (24, 12, 12), order = 0, opt = OC(), vf = 0.3, maxit
   Γ = BoundaryTriangulation(model; tags = "load")
   dΓ = Measure(Γ, 2)
   Vρ = design_space(model, order)
-  init = check ? [0.2 + 0.3 * abs(sin(2.3i)) for i in 1:num_free_dofs(Vρ)] : vf
+  init isa Function && (init = init(Vρ))
   z, x, θ = single_field_design(:ρ, Vρ; bounds = (0.0, 1.0), init, map = density_chain(dΩ, 2.5h))
   Emin, ν = 1e-9, 0.3
   λ, μ = ν / ((1 + ν) * (1 - 2ν)), 1 / (2(1 + ν))
@@ -153,15 +187,29 @@ function cantilever3d(; n = (24, 12, 12), order = 0, opt = OC(), vf = 0.3, maxit
         adjoint = AdjointProblem(sensitivity = (u, p) -> (δ -> ∫((dE ∘ θ.ρ) * (ε(p) ⊙ (σ ∘ ε(u))) * δ)dΩ)))
   C = Functional((u, θ) -> ∫(t ⋅ u)dΓ, S; dJdu = SelfAdjoint(), scale = 1.0)
   Vol = Volume(θ, dΩ; max_fraction = vf)
-  check && return check_consistency(C, Vol)
   problem = Optimization(z; objective = C, constraints = (volume = Vol,))
-  method = DensityMethod(opt; metric = LumpedMass(dΩ))     # OC uses it only for the stationarity measure
-  kw = stop === :default ? (;) : (; stop)
-  tt = @elapsed r = solve!(problem, method; maxiter, verbose, monitors = (grey = Grey(θ, dΩ),), kw...)
-  ρ = reshape(cell_means(θ, dΩ, h^3), n)
   jbin = binary_evaluator((Eh, u, v) -> ∫(Eh * (ε(v) ⊙ (σ ∘ ε(u))))dΩ, l, U, V, design_space(model, 0); Emin)
-  (; result = r, time = tt, ρ, asymmetry = maximum(abs, ρ .- reverse(ρ, dims = 2)), dofs = num_free_dofs(U),
-     cells = vec(ρ), n, hcell = (h, h, h), vf, jbin)
+  cells = () -> cell_means(θ, dΩ, h^3)
+  method = opt -> DensityMethod(opt; metric = LumpedMass(dΩ))     # OC uses it only for the stationarity measure
+  (; problem, C, Vol, z, θ, dΩ, cells, jbin, method, monitors = (grey = Grey(θ, dΩ),), dofs = num_free_dofs(U), n,
+     hcell = (h, h, h), vf)
+end
+
+"""
+    cantilever3d(; n = (24, 12, 12), order = 0, opt = OC(), vf = 0.3, maxiter = 300, stop = :default, check = false,
+                 verbose = 0)
+
+`build_cantilever3d` and `run_case` with `DensityMethod(opt)`; also returns the cell means as an array `ρ` and the
+asymmetry in y. With `check = true` returns the report of `check_consistency` instead of optimising.
+"""
+function cantilever3d(; n = (24, 12, 12), order = 0, opt = OC(), vf = 0.3, maxiter = 300, stop = :default,
+                      check = false, verbose = 0)
+  init = check ? (V -> [0.2 + 0.3 * abs(sin(2.3i)) for i in 1:num_free_dofs(V)]) : vf
+  b = build_cantilever3d(; n, order, vf, init)
+  check && return check_consistency(b.C, b.Vol)
+  c = run_case(b, b.method(opt); maxiter, verbose, stop)
+  ρ = reshape(c.cells, n)
+  merge(c, (; ρ, asymmetry = maximum(abs, ρ .- reverse(ρ, dims = 2))))
 end
 
 # The seed of Takezawa et al. (2010) for the bridge (their Fig. 9a): rows of rectangular holes 0.2 × 0.1, every 1/6 in
@@ -177,26 +225,15 @@ function takezawa_bridge_seed(V)
 end
 
 """
-    bridge(; nx = 200, ny = nx ÷ 2, seed = :hex, method = :default, κ = 1e-5, maxiter = 100,
-           stop = nothing, snapshots = (), verbose = 0)
+    build_bridge(; nx = 200, ny = nx ÷ 2, seed = :hex)
 
-The bridge of Takezawa, Nishiwaki and Kitamura (2010, Section 5.2): domain 2 × 1, roller at (0, 0), pin at (2, 0),
-unit point load downwards at (1, 0), plane stress (E = 1, ν = 0.3), volume fraction 0.3, `k(φ) = max(φ³, 1e-5)`, a
-density φ ∈ [0, 1] with the double well. Published: J = 23.3 at 100 iterations with κ = 1e-5 on their 200 × 100 grid.
-- `seed`: `:hex` (`hole_seed(…; radius = 0.1, spacing = 0.4)`, the default pattern) or `:takezawa` (their rectangles,
-  `takezawa_bridge_seed`: only for the comparison with the published 23.3 on 200 × 100).
-- `method`: `:default` (`ReactionDiffusion(; τ, reaction = DoubleWell())`, scheme (c)) or `:takezawa2010` (the
-  settings of the paper, `ReactionDiffusion(; τ, TAKEZAWA2010...)`, presets.jl).
-- `κ`: the diffusion `τ ℓ²` (`τ = κ/|D|`), a physical parameter (the same on every mesh). With a point load the
-  compliance grows like `log(1/h)`: values on different meshes are not comparable.
-`snapshots`: iterations whose cell means are kept (`snaps[k]`); other keywords go to the method (`ReactionDiffusion`),
-`solve_kwargs` to `solve!`. Returns the result, the cell means, the interior holes,
-the asymmetry `maxᵢ |χ − mirror(χ)|` of the cell means about x = 1, the fraction of cells whose phase (χ ≥ ½) differs
-from the mirror one (`asymmetry_phase`; rounding breaks the symmetry and the evolution amplifies it: the designs are
-symmetric up to a few cells, not to rounding) and the time.
+The bridge of Takezawa, Nishiwaki and Kitamura (2010, Section 5.2), built without optimising: domain 2 × 1, roller at
+(0, 0), pin at (2, 0), unit point load downwards at (1, 0), plane stress (E = 1, ν = 0.3), volume fraction 0.3,
+`k(φ) = max(φ³, 1e-5)`, a density φ ∈ [0, 1] from `seed`: `:hex` (`hole_seed(…; radius = 0.1, spacing = 0.4)`, the
+default pattern) or `:takezawa` (their rectangles, `takezawa_bridge_seed`). Returns the problem, `cells()`, `jbin` and
+what the report table needs.
 """
-function bridge(; nx = 200, ny = nx ÷ 2, seed = :hex, method = :default, κ = 1e-5, maxiter = 100,
-                stop = nothing, snapshots = (), verbose = 0, solve_kwargs = (;), kwargs...)
+function build_bridge(; nx = 200, ny = nx ÷ 2, seed = :hex)
   h = 2 / nx
   model = CartesianDiscreteModel((0, 2, 0, 1), (nx, ny))
   labels = get_face_labeling(model)
@@ -234,36 +271,55 @@ function bridge(; nx = 200, ny = nx ÷ 2, seed = :hex, method = :default, κ = 1
   C = Functional((u, θ) -> ∫(t ⋅ u)dΓ, S; dJdu = SelfAdjoint(), scale = 1.0)
   Vol = Volume(θ, dΩ; max_fraction = 0.3)
   problem = Optimization(z; objective = C, constraints = (volume = Vol,))
+  V0 = FESpace(model, ReferenceFE(lagrangian, Float64, 0); conformity = :L2)
+  cells = () -> (HyperShape.update_fields!(θ, problem.ctx); collect(assemble_vector(v -> ∫(θ.χ * v)dΩ, V0)) ./ (h * h))
+  jbin = binary_evaluator((Eh, u, v) -> ∫(Eh * (ε(v) ⊙ (σ ∘ ε(u))))dΩ, v -> ∫(t ⋅ v)dΓ, U, V, V0; Emin = 1e-5)
+  (; problem, C, Vol, z, θ, dΩ, cells, jbin, monitors = (;), nx, ny, n = (nx, ny), hcell = (h, 1 / ny), vf = 0.3)
+end
+
+"""
+    bridge(; nx = 200, ny = nx ÷ 2, seed = :hex, method = :default, κ = 1e-5, maxiter = 100,
+           stop = nothing, snapshots = (), verbose = 0)
+
+`build_bridge` and `run_case` with the double well. Published: J = 23.3 at 100 iterations with κ = 1e-5 on their
+200 × 100 grid.
+- `seed`: `:hex` or `:takezawa` (only for the comparison with the published 23.3 on 200 × 100).
+- `method`: `:default` (`ReactionDiffusion(; τ, reaction = DoubleWell())`, scheme (c)) or `:takezawa2010` (the
+  settings of the paper, `ReactionDiffusion(; τ, TAKEZAWA2010...)`, presets.jl).
+- `κ`: the diffusion `τ ℓ²` (`τ = κ/|D|`), a physical parameter (the same on every mesh). With a point load the
+  compliance grows like `log(1/h)`: values on different meshes are not comparable.
+`snapshots`: iterations whose cell means are kept (`snaps[k]`); other keywords go to the method (`ReactionDiffusion`),
+`solve_kwargs` to `solve!`. Returns the result, the cell means, the interior holes,
+the asymmetry `maxᵢ |χ − mirror(χ)|` of the cell means about x = 1, the fraction of cells whose phase (χ ≥ ½) differs
+from the mirror one (`asymmetry_phase`; rounding breaks the symmetry and the evolution amplifies it: the designs are
+symmetric up to a few cells, not to rounding) and the time.
+"""
+function bridge(; nx = 200, ny = nx ÷ 2, seed = :hex, method = :default, κ = 1e-5, maxiter = 100,
+                stop = nothing, snapshots = (), verbose = 0, solve_kwargs = (;), kwargs...)
+  b = build_bridge(; nx, ny, seed)
   τ = κ / 2                  # ℓ² = |D| = 2 (τ, not κ = …: the references were measured with this τ, bit for bit)
   m = method === :default ? ReactionDiffusion(; τ, merge((; reaction = DoubleWell()), kwargs)...) :
       method === :takezawa2010 ? ReactionDiffusion(; τ, TAKEZAWA2010..., kwargs...) :
       throw(ArgumentError("bridge: method must be :default or :takezawa2010"))
-  V0 = FESpace(model, ReferenceFE(lagrangian, Float64, 0); conformity = :L2)
-  cells() = (HyperShape.update_fields!(θ, problem.ctx); collect(assemble_vector(v -> ∫(θ.χ * v)dΩ, V0)) ./ (h * h))
   snaps = Dict{Int,Vector{Float64}}()
-  0 in snapshots && (snaps[0] = cells())
-  mon = (snap = _Snapshots(Set{Int}(snapshots), snaps, cells, Ref(0)),)
-  kw = stop === :default ? (;) : (; stop)
-  tt = @elapsed r = solve!(problem, m; maxiter, verbose, monitors = isempty(snapshots) ? (;) : mon, kw..., solve_kwargs...)
-  χ = cells()
+  0 in snapshots && (snaps[0] = b.cells())
+  mon = isempty(snapshots) ? (;) : (snap = _Snapshots(Set{Int}(snapshots), snaps, b.cells, Ref(0)),)
+  c = run_case(b, m; maxiter, verbose, stop, monitors = mon, solve_kwargs...)
+  χ = c.cells
   M = reshape(χ, nx, ny)
   P = M .>= 0.5
-  jbin = binary_evaluator((Eh, u, v) -> ∫(Eh * (ε(v) ⊙ (σ ∘ ε(u))))dΩ, v -> ∫(t ⋅ v)dΓ, U, V, V0; Emin = 1e-5)
-  (; result = r, χ, holes = interior_holes(χ, nx, ny), asymmetry = maximum(abs, M .- reverse(M, dims = 1)),
-     asymmetry_phase = count(P .!= reverse(P, dims = 1)) / length(P), volume = sum(χ) / (nx * ny), time = tt, snaps, nx, ny,
-     cells = χ, n = (nx, ny), hcell = (h, 1 / ny), vf = 0.3, jbin)
+  merge(c, (; χ, holes = interior_holes(χ, nx, ny), asymmetry = maximum(abs, M .- reverse(M, dims = 1)),
+              asymmetry_phase = count(P .!= reverse(P, dims = 1)) / length(P), volume = sum(χ) / (nx * ny), snaps))
 end
 
 """
-    cantilever_dw(; nx = 200, ny = nx ÷ 2, κ = 1e-5, maxiter = 300, stop = :default, verbose = 0, io = stdout, kwargs...)
+    build_cantilever_dw(; nx = 200, ny = nx ÷ 2)
 
-The cantilever 2 × 1 with the double well: clamped at x = 0, a unit traction downwards on x = 2, |y − ½| ≤ 0.1,
-plane stress (E = 1, ν = 0.3), volume fraction 0.5, `k(φ) = max(φ³, 1e-5)`, a density φ ∈ [0, 1] from
-`hole_seed(…; radius = 0.1, spacing = 0.4)` (`:hex`) and `ReactionDiffusion(; τ = κ/|D|, reaction = DoubleWell(; kwargs...))`
-(`T = 25` per iteration by default). `κ` is physical: the case of the study of mesh independence
-(`validation/mesh_double_well.jl`). Returns the result, the cell means, the interior holes, the volume and the time.
+The cantilever 2 × 1 with the double well, built without optimising: clamped at x = 0, a unit traction downwards on
+x = 2, |y − ½| ≤ 0.1, plane stress (E = 1, ν = 0.3), volume fraction 0.5, `k(φ) = max(φ³, 1e-5)`, a density
+φ ∈ [0, 1] from `hole_seed(…; radius = 0.1, spacing = 0.4)` (`:hex`).
 """
-function cantilever_dw(; nx = 200, ny = nx ÷ 2, κ = 1e-5, maxiter = 300, stop = :default, verbose = 0, io = stdout, kwargs...)
+function build_cantilever_dw(; nx = 200, ny = nx ÷ 2)
   h = 2 / nx
   model = CartesianDiscreteModel((0, 2, 0, 1), (nx, ny))
   labels = get_face_labeling(model)
@@ -290,16 +346,27 @@ function cantilever_dw(; nx = 200, ny = nx ÷ 2, κ = 1e-5, maxiter = 300, stop 
   S = StateOperator(StaticLinearModel(v -> ∫(t ⋅ v)dΓ, a, U, V, bc; ls = LUSolver(), backend = :compiled), θ;
         adjoint = AdjointProblem(sensitivity = (u, p) -> (δ -> ∫((dk ∘ θ.χ) * (ε(p) ⊙ (σ ∘ ε(u))) * δ)dΩ)))
   C = Functional((u, θ) -> ∫(t ⋅ u)dΓ, S; dJdu = SelfAdjoint(), scale = 1.0)
-  problem = Optimization(z; objective = C, constraints = (volume = Volume(θ, dΩ; max_fraction = 0.5),))
-  m = ReactionDiffusion(; τ = κ / 2, reaction = DoubleWell(; kwargs...))          # ℓ² = |D| = 2
-  kw = stop === :default ? (;) : (; stop)
-  tt = @elapsed r = solve!(problem, m; maxiter, verbose, io, kw...)
+  Vol = Volume(θ, dΩ; max_fraction = 0.5)
+  problem = Optimization(z; objective = C, constraints = (volume = Vol,))
   V0 = FESpace(model, ReferenceFE(lagrangian, Float64, 0); conformity = :L2)
-  HyperShape.update_fields!(θ, problem.ctx)
-  χ = collect(assemble_vector(v -> ∫(θ.χ * v)dΩ, V0)) ./ (h * h)
+  cells = () -> (HyperShape.update_fields!(θ, problem.ctx); collect(assemble_vector(v -> ∫(θ.χ * v)dΩ, V0)) ./ (h * h))
   jbin = binary_evaluator((Eh, u, v) -> ∫(Eh * (ε(v) ⊙ (σ ∘ ε(u))))dΩ, v -> ∫(t ⋅ v)dΓ, U, V, V0; Emin = 1e-5)
-  (; result = r, χ, holes = interior_holes(χ, nx, ny), volume = sum(χ) / (nx * ny), time = tt, nx, ny,
-     cells = χ, n = (nx, ny), hcell = (h, 1 / ny), vf = 0.5, jbin)
+  (; problem, C, Vol, z, θ, dΩ, cells, jbin, monitors = (;), nx, ny, n = (nx, ny), hcell = (h, 1 / ny), vf = 0.5)
+end
+
+"""
+    cantilever_dw(; nx = 200, ny = nx ÷ 2, κ = 1e-5, maxiter = 300, stop = :default, verbose = 0, io = stdout, kwargs...)
+
+`build_cantilever_dw` and `run_case` with `ReactionDiffusion(; τ = κ/|D|, reaction = DoubleWell(; kwargs...))`
+(`T = 25` per iteration by default). `κ` is physical: the case of the study of mesh independence
+(`validation/mesh_double_well.jl`). Returns the result, the cell means, the interior holes, the volume and the time.
+"""
+function cantilever_dw(; nx = 200, ny = nx ÷ 2, κ = 1e-5, maxiter = 300, stop = :default, verbose = 0, io = stdout, kwargs...)
+  b = build_cantilever_dw(; nx, ny)
+  m = ReactionDiffusion(; τ = κ / 2, reaction = DoubleWell(; kwargs...))          # ℓ² = |D| = 2
+  c = run_case(b, m; maxiter, verbose, stop, io)
+  χ = c.cells
+  merge(c, (; χ, holes = interior_holes(χ, nx, ny), volume = sum(χ) / (nx * ny)))
 end
 
 # a monitor that keeps the cell means at the iterations asked
@@ -314,3 +381,143 @@ function HyperShape.Methods.monitor_value(s::_Snapshots)
   s.k[] in s.at && (s.snaps[s.k[]] = s.cells())
   0.0
 end
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The compliance benchmarks of the bank (MBB beam with every method, the first stage of Kim et al. 2020, the mesh
+# study): one problem with physical parameters, several blocks of design variables. Only the block of variables and
+# the method change between the runs of a problem; the geometry, the loads, the mesh, the volume and the lengths (the
+# filter radius, τ) are those of the problem.
+
+"""
+    compliance_geometry(problem, nx, ny)
+
+The geometry, supports and load of a compliance benchmark (E = 1 in the solid), with the load and the supports spread
+over widths that are physical (the same on every mesh, a multiple of the cell size: checked):
+- `:mbb`: half MBB beam (0, 3)×(0, 1), plane stress, ν = 0.3, symmetry u₁ = 0 on x = 0, roller u₂ = 0 on the bottom for
+  x ≥ 3 − 0.075, a total force (0, −1) spread over the top for x ≤ 0.075; volume fraction 0.5.
+- `:cantilever`: (0, 2)×(0, 1), plane stress, ν = 0.3, clamped on x = 0, a unit traction (0, −1) on x = 2 for
+  |y − ½| ≤ 0.1; volume fraction 0.5 (the cantilever of `cantilever_dw`).
+- `:kim2020`: the half MBB beam of Kim, Kim, Choi and Yoon (2020, Struct. Multidiscip. Optim. 62:439, Listings 4 and
+  5): (0, 3)×(0, 1), plane strain (λ = Eν/((1 + ν)(1 − 2ν))), ν = 0.33, u₁ = 0 on x = 0, u₂ = 0 on the bottom for
+  x ≥ 3 − 3/160, a traction (0, −1) on the top for x ≤ 3/160 (their 1e4 with E₀ = 2e11: their compliance is this one
+  times f²/E₀ = 5e-4); volume fraction 0.45.
+Returns the model, the triangulation, the boundary conditions, the load measure and traction, the Lamé constants, the
+volume fraction, the size of the domain and the width of the load.
+"""
+function compliance_geometry(problem, nx, ny)
+  if problem === :mbb || problem === :kim2020
+    L = (3.0, 1.0)
+    w = problem === :mbb ? 0.075 : 3 / 160
+    ν, vf, plane = problem === :mbb ? (0.3, 0.5, :stress) : (0.33, 0.45, :strain)
+    model = CartesianDiscreteModel((0, 3, 0, 1), (nx, ny))
+    labels = get_face_labeling(model)
+    add_tag_from_vertex_filter!(labels, "load", model, x -> x[2] > 1 - 1e-9 && x[1] < w + 1e-9)
+    add_tag_from_vertex_filter!(labels, "roller", model, x -> x[2] < 1e-9 && x[1] > 3 - w - 1e-9)
+    add_tag_from_vertex_filter!(labels, "sym", model, x -> x[1] < 1e-9)
+    bc = BoundaryConditions(BoundaryCondition("sym", VectorValue(0.0, 0.0); mask = (true, false)),
+                            BoundaryCondition("roller", VectorValue(0.0, 0.0); mask = (false, true)))
+    t = VectorValue(0.0, problem === :mbb ? -1 / w : -1.0)
+  elseif problem === :cantilever
+    L, w, ν, vf, plane = (2.0, 1.0), 0.2, 0.3, 0.5, :stress
+    model = CartesianDiscreteModel((0, 2, 0, 1), (nx, ny))
+    labels = get_face_labeling(model)
+    add_tag_from_vertex_filter!(labels, "clamp", model, x -> x[1] < 1e-9)
+    add_tag_from_vertex_filter!(labels, "load", model, x -> x[1] > 2 - 1e-9 && abs(x[2] - 0.5) <= 0.1 + 1e-9)
+    bc = BoundaryConditions(BoundaryCondition("clamp", VectorValue(0.0, 0.0)))
+    t = VectorValue(0.0, -1.0)
+  else
+    throw(ArgumentError("compliance_geometry: problem must be :mbb, :cantilever or :kim2020, got $problem"))
+  end
+  Ω = Triangulation(model)
+  dΓ = Measure(BoundaryTriangulation(model; tags = "load"), 2)
+  # a load on a width that is not a multiple of the cell size would act on a different width (or on none)
+  abs(sum(∫(1.0)dΓ) - w) <= 1e-9 * w ||
+    throw(ArgumentError("compliance_geometry: the load of $problem on $(nx)×$(ny) acts on $(sum(∫(1.0)dΓ)), not on $w"))
+  λ = plane === :stress ? ν / (1 - ν^2) : ν / ((1 + ν) * (1 - 2ν))
+  μ = 1 / (2(1 + ν))
+  (; model, Ω, bc, dΓ, t, λ, μ, vf, L, w, n = (nx, ny))
+end
+
+"""
+    build_compliance(; problem, design, nx, ny, order = 0, rmin = 0.06, Emin = 1e-3, init = nothing,
+                     volume_scale = nothing)
+
+A compliance benchmark (`compliance_geometry(problem, nx, ny)`) with one block of design variables, built without
+optimising (`run_case(b, method)` optimises it):
+- `design = :density`: a density (P0 with `order = 0`, P1 with `order = 1`) in [0, 1], the Helmholtz filter of radius
+  `rmin` (domain units), SIMP `E = Emin + (1 − Emin) ρ³`; for `DensityMethod(OC())` and `DensityMethod(SiMPL())`.
+- `design = :levelset`: a level set φ ∈ [−1, 1] (P1, solid start) read through `Ersatz()`, `E = Emin + (1 − Emin) χ`;
+  for `ReactionDiffusion` (the reaction–diffusion level set).
+- `design = :rd_density`: a density φ ∈ [0, 1] (P1, start `init`, default the volume fraction) read as it is, SIMP;
+  for `ReactionDiffusion` (the reaction–diffusion density).
+`volume_scale`: the scale of the `Volume` (default: its own, the target volume). Returns the problem and its
+evaluators: `problem`, `C`, `Vol`, `θ`, `dΩ`, `cells()` (the cell means of the physical field at the current
+design), `jbin` (`J_bin`, measures.jl), `monitors` (the grey of the physical field), `n`, `hcell`, `vf`, the geometry.
+"""
+function build_compliance(; problem, design, nx, ny, order = 0, rmin = 0.06, Emin = 1e-3, init = nothing,
+                          volume_scale = nothing)
+  g = compliance_geometry(problem, nx, ny)
+  (; model, Ω, bc, dΓ, t, λ, μ, vf) = g
+  vkw = volume_scale === nothing ? (;) : (; scale = volume_scale)
+  if design === :density
+    dΩ = Measure(Ω, 2)
+    z, x, θ = single_field_design(:χ, design_space(model, order); bounds = (0.0, 1.0), init = something(init, vf),
+                                  map = HelmholtzFilter(dΩ; rmin, ls = LUSolver()))
+    E, dE = (ρ -> Emin + ρ^3 * (1 - Emin)), (ρ -> 3ρ^2 * (1 - Emin))
+    Vol = Volume(θ, dΩ; max_fraction = vf, vkw...)
+  elseif design === :levelset
+    z = OptVariables(φ = FieldVariable(design_space(model, 1); bounds = (-1.0, 1.0), init = something(init, 1.0)))
+    θ = PhysicalFields(DesignFields(z); χ = :φ => Ersatz())
+    dm = design_measures(θ; degree = 4)
+    dΩ = dm.domain
+    E, dE = (χ -> Emin + χ * (1 - Emin)), (χ -> 1 - Emin)
+    Vol = Volume(θ, dm; max_fraction = vf, vkw...)
+  elseif design === :rd_density
+    z = OptVariables(φ = FieldVariable(design_space(model, 1); bounds = (0.0, 1.0), init = something(init, vf)))
+    θ = PhysicalFields(DesignFields(z); χ = :φ)
+    dΩ = Measure(Ω, 4)
+    E, dE = (ρ -> Emin + ρ^3 * (1 - Emin)), (ρ -> 3ρ^2 * (1 - Emin))
+    Vol = Volume(θ, dΩ; max_fraction = vf, vkw...)
+  else
+    throw(ArgumentError("build_compliance: design must be :density, :levelset or :rd_density, got $design"))
+  end
+  σ = e -> λ * tr(e) * one(e) + 2μ * e
+  V = TestFESpace(Ω, ReferenceFE(lagrangian, VectorValue{2,Float64}, 1), bc; conformity = :H1)
+  U = TrialFESpace(V, bc, 1.0)
+  a = (u, v) -> ∫((E ∘ θ.χ) * (ε(v) ⊙ (σ ∘ ε(u))))dΩ
+  l = v -> ∫(t ⋅ v)dΓ
+  S = StateOperator(StaticLinearModel(l, a, U, V, bc; ls = LUSolver(), backend = :compiled), θ;
+        adjoint = AdjointProblem(sensitivity = (u, q) -> (δ -> ∫((dE ∘ θ.χ) * (ε(q) ⊙ (σ ∘ ε(u))) * δ)dΩ)))
+  C = Functional((u, θ) -> ∫(t ⋅ u)dΓ, S; dJdu = SelfAdjoint(), scale = 1.0)
+  prob = Optimization(z; objective = C, constraints = (volume = Vol,))
+  V0 = design_space(model, 0)
+  dΩ2, dΩ4 = Measure(Ω, 2), Measure(Ω, 4)
+  hcell = g.L ./ g.n
+  # the cell means of the physical field at the current design (the volume refreshes the fields: public API)
+  cells = () -> (functional_value(Vol, prob.ctx); collect(assemble_vector(v -> ∫(θ.χ * v)dΩ4, V0)) ./ prod(hcell))
+  jbin = binary_evaluator((Eh, u, v) -> ∫(Eh * (ε(v) ⊙ (σ ∘ ε(u))))dΩ2, l, U, V, V0; Emin)
+  vscale = volume_scale === nothing ? vf * prod(g.L) : Float64(volume_scale)
+  (; g..., problem = prob, C, Vol, z, θ, dΩ, cells, jbin, monitors = (grey = Grey(θ, dΩ),), hcell, kind = problem,
+     design, vscale, dofs = num_free_dofs(U))
+end
+
+"the volume fraction that the constraint of a run of `build_compliance` sees (any scale of the volume)"
+volume_fraction(c) = c.vf + c.result.history.constraints.volume[end] * c.vscale / prod(c.L)   # g = (V − vf)|Ω|/s
+
+"""
+    BENCH_METHODS
+
+The methods of the bank on a compliance problem of `build_compliance`: tuples `(name, design, method)` with the
+keywords of the block of design variables and the method of a built problem `b` with the diffusion `τ`,
+`method(b, τ)`. Only these two change between the runs of a problem.
+"""
+const BENCH_METHODS = (
+  ("density OC, P0", (; design = :density, order = 0), (b, τ) -> DensityMethod(OC())),
+  ("density OC, P1", (; design = :density, order = 1), (b, τ) -> DensityMethod(OC())),
+  ("density SiMPL, P0", (; design = :density, order = 0), (b, τ) -> DensityMethod(SiMPL())),
+  ("density SiMPL, P1", (; design = :density, order = 1), (b, τ) -> DensityMethod(SiMPL())),
+  ("reaction–diffusion level set, Ersatz()", (; design = :levelset), (b, τ) -> ReactionDiffusion(; τ)),
+  ("reaction–diffusion density", (; design = :rd_density), (b, τ) -> ReactionDiffusion(; τ)))
+
+"the entry of `BENCH_METHODS` whose name starts with `name`"
+bench_method(name) = only(m for m in BENCH_METHODS if startswith(m[1], name))

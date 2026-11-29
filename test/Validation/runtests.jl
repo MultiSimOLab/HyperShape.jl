@@ -1,6 +1,7 @@
 # Fast validation cases (the long ones are in validation/, outside CI): linear elasticity, the MBB beam of top88
 # (the compliances published in Andreassen et al. 2011 and the design of top88.m run in Octave, validation/data/top88);
-# Taylor tests of elasticity in 2D and 3D; a small 3D cantilever; the helpers of validation/common and run_all.jl.
+# Taylor tests of elasticity in 2D and 3D; a small 3D cantilever; the helpers of validation/common and run_all.jl; the
+# benchmarks on small meshes (the MBB beam with every method, Kim et al. 2020, the mesh study).
 using Test
 isdefined(@__MODULE__, :report_row) || include(joinpath(@__DIR__, "..", "..", "validation", "common", "common.jl"))
 isdefined(@__MODULE__, :run_all) || include(joinpath(@__DIR__, "..", "..", "validation", "run_all.jl"))
@@ -11,7 +12,7 @@ isdefined(@__MODULE__, :run_all) || include(joinpath(@__DIR__, "..", "..", "vali
     ref = top88_reference(60, 20)
     @test ref.iterations == 144 && length(ref.xPhys) == 1200
     @test sum(ref.xPhys) / 1200 ≈ 0.5 atol = 1e-5
-    c = mbb(; case = :top88, nx = 60, ny = 20, vf = 0.5, rmin = 2.4, Emin = 1e-9, maxiter = 1, stop = nothing)
+    c = build_mbb(; case = :top88, nx = 60, ny = 20, vf = 0.5, rmin = 2.4, Emin = 1e-9)     # the evaluators, no optimisation
     # the final design of top88 evaluated here: 233.7132006834 with the finite elements of top88 (measured with a
     # plain-Julia transcription of them, 2026-11-27); top88 prints 233.71457 for the design before its last update
     @test c.jdens(ref.xPhys) ≈ 233.7132006834 rtol = 1e-9
@@ -160,6 +161,67 @@ isdefined(@__MODULE__, :run_all) || include(joinpath(@__DIR__, "..", "..", "vali
     @test all("line $i" in log for i in 1:50) && "end" in log && any(occursin("to stderr", l) for l in log)   # nothing overwritten
     @test readlines(joinpath(out, "report.csv")) == ["case", "x"] && occursin("Failed: bad", read(joinpath(out, "report.md"), String))
     @test_throws ArgumentError run_all(["good", "nope"]; dir = out, scripts, project = scripts, known = ["good", "bad"], io = devnull)
+  end
+
+  # The benchmarks of validation/ (mbb_methods.jl, mbb_kim2020.jl, mesh_study.jl) on small meshes: regression values
+  # measured on 2026-11-29 (Mac M5 Max, 4 threads, Julia 1.13) with a band of ± 2 % (the trajectories change with the
+  # machine and the BLAS), the rule between methods (J_bin within 5 % of density SiMPL P0) and the published value of
+  # Kim et al. (2020) (5 %). Only the block of design variables and the method change between the runs of a problem.
+  @testset "Benchmark helpers: build without optimising, the load on a physical width" begin
+    b = build_compliance(; problem = :mbb, design = :density, nx = 40, ny = 10)
+    @test b.n == (40, 10) && b.hcell == (0.075, 0.1) && b.vf == 0.5 && b.vscale ≈ 1.5
+    @test length(b.cells()) == 400 && all(≈(0.5), b.cells())                # the uniform start, not optimised
+    @test b.jbin(ones(400)) > 0 && b.jbin(ones(400)) < b.jbin(fill(0.49, 400))   # all solid against all void
+    @test_throws ArgumentError build_compliance(; problem = :mbb, design = :density, nx = 60, ny = 20)   # 0.075 is 1.5 cells
+    @test_throws ArgumentError build_compliance(; problem = :beam, design = :density, nx = 40, ny = 10)
+    @test_throws ArgumentError build_compliance(; problem = :mbb, design = :p0, nx = 40, ny = 10)
+    @test bench_method("density SiMPL, P0")[2] == (; design = :density, order = 0)
+    f = joinpath(mktempdir(), "g.svg")
+    design_grid(f; designs = [(trues(4, 2), ("a", "b"), 3), (falses(8, 4), ("c", "d"), 2), (trues(2, 1), ("e", "f"), 4)],
+                ncol = 2, note = "n")
+    svg = read(f, String)
+    @test startswith(svg, "<svg") && endswith(svg, "</svg>\n") && count("fill=\"black\"/>", svg) == 2 + 1   # rows of material
+  end
+
+  @testset "MBB beam 80×20 with every method (mbb_methods.jl)" begin
+    REF = Dict("density OC, P0" => (188.703, 166.322), "density OC, P1" => (191.89, 165.553),
+               "density SiMPL, P0" => (187.666, 168.023), "density SiMPL, P1" => (189.094, 170.913),
+               "reaction–diffusion level set, Ersatz()" => (159.714, 166.885), "reaction–diffusion density" => (178.422, 172.58))
+    runs = [(name, run_case(b, m(b, 2e-4); maxiter = 400))
+            for (name, kw, m) in BENCH_METHODS for b in (build_compliance(; problem = :mbb, nx = 80, ny = 20, kw...),)]
+    Jb0 = only(c.jbin(c.cells) for (name, c) in runs if name == "density SiMPL, P0")
+    for (name, c) in runs
+      J, Jb = REF[name]
+      @test c.result.status === :converged
+      @test volume_fraction(c) ≈ 0.5 atol = 1e-3
+      @test c.result.objective ≈ J rtol = 0.02
+      @test c.jbin(c.cells) ≈ Jb rtol = 0.02
+      @test c.jbin(c.cells) ≈ Jb0 rtol = 0.05                  # the rule between methods
+    end
+  end
+
+  @testset "Kim et al. (2020), half MBB, loop 1, 160×53 (mbb_kim2020.jl)" begin
+    b = build_compliance(; problem = :kim2020, design = :rd_density, nx = 160, ny = 53, Emin = 1e-9, init = 0.5,
+                         volume_scale = 3.0)
+    c = run_case(b, ReactionDiffusion(; τ = 1e-3, KIM2020...); maxiter = 400, stop = StopCriteria(change_tol = 0.01))
+    @test c.result.status === :converged && abs(c.result.iterations - 126) <= 13
+    @test volume_fraction(c) ≈ 0.45 atol = 1e-3
+    @test c.result.objective ≈ 0.0695349 rtol = 0.02          # measured: −0.38 % against the paper
+    @test 5e-4 * c.result.objective ≈ 3.49e-5 rtol = 0.05     # table 4 of the paper, in its units (f²/E₀ = 5e-4)
+    @test c.result.history.monitors.grey[end] ≈ 0.1753 atol = 0.01
+  end
+
+  @testset "Mesh study, cantilever 40×20 and 80×40 (mesh_study.jl)" begin
+    REF = Dict(("density SiMPL, P0", 40) => 2.48757, ("density SiMPL, P0", 80) => 2.44717,
+               ("reaction–diffusion level set", 40) => 2.57096, ("reaction–diffusion level set", 80) => 2.45681)
+    for name in ("density SiMPL, P0", "reaction–diffusion level set"), nx in (40, 80)
+      _, kw, m = bench_method(name)
+      b = build_compliance(; problem = :cantilever, nx, ny = nx ÷ 2, rmin = 0.048, kw...)
+      c = run_case(b, m(b, 2e-4); maxiter = 400)
+      @test c.result.status === :converged
+      @test volume_fraction(c) ≈ 0.5 atol = 1e-3
+      @test c.jbin(c.cells) ≈ REF[(name, nx)] rtol = 0.02
+    end
   end
 
   @testset "3D cantilever 8×4×4" begin

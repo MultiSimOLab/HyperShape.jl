@@ -11,7 +11,10 @@ julia --project=validation -t 4 validation/mbb_simpl.jl      # about 9 min
 julia --project=validation -t 4 validation/bridge_takezawa.jl # about 1.5 min
 julia --project=validation -t 4 validation/mesh_double_well.jl # about 2 min
 julia --project=validation -t 4 validation/otomori_levelset88.jl [outdir] # about 0.9 min, writes otomori_levelset88.svg
-julia --project=validation -t 4 validation/run_all.jl [case ...]   # all of the above, about 17 min
+julia --project=validation -t 4 validation/mbb_methods.jl [outdir]  # about 3.3 min, writes mbb_methods.svg
+julia --project=validation -t 4 validation/mbb_kim2020.jl [outdir]  # about 1.2 min, writes mbb_kim2020.svg
+julia --project=validation -t 4 validation/mesh_study.jl [outdir]   # about 5.5 min, writes mesh_study_<problem>.svg
+julia --project=validation -t 4 validation/run_all.jl [case ...]   # all of the above, about 29 min
 ```
 
 Every script also writes its rows of the fixed report table (`<case>.csv` and `<case>.md`) in `validation/results`
@@ -23,16 +26,19 @@ are on the *Benchmarks* page of the documentation.
 | File | Content |
 |---|---|
 | `common/common.jl` | includes the shared helpers below (scripts, not a library); also included by `test/Validation` and `test/ReactionDiffusion` |
-| `common/problems.jl` | `mbb` (half MBB beam, top88 and SiMPL setups), `top88_reference` (reads `data/top88`), `cantilever3d`, `bridge` (Takezawa et al. 2010, double well) and `cantilever_dw` (double well) |
+| `common/problems.jl` | the problems: a `build_*` function builds each one with its evaluators (`cells()`, `jbin`, …) without optimising, `run_case(b, method)` optimises it. `build_mbb`/`mbb` (half MBB beam, top88 and SiMPL setups), `top88_reference` (reads `data/top88`), `build_cantilever3d`/`cantilever3d`, `build_bridge`/`bridge` (Takezawa et al. 2010, double well), `build_cantilever_dw`/`cantilever_dw` (double well); `build_compliance` (the MBB beam, the cantilever and the half MBB beam of Kim et al. 2020 with physical parameters and a block of design variables: density, level set, reaction–diffusion density) and `BENCH_METHODS` (the six methods of the bank) |
 | `common/measures.jl` | cell means, `binary_evaluator` (`J_bin`: the objective of the design read as 0/1 per cell), `density_evaluator` (the objective of a design given by one density per cell), `binary_volume`, `grey`, `perimeter`, `interior_holes` |
 | `common/report.jl` | the fixed report table: `report_row`, `reference_row`, `write_report` (CSV and Markdown) |
-| `common/figure.jl` | `design_figure`: SVG of 0/1 designs beside their reference, with histories |
+| `common/figure.jl` | `design_figure`: SVG of 0/1 designs beside their reference, with histories; `design_grid`: a grid of 0/1 designs (the reference first) |
 | `run_all.jl` | runs every case and joins the report tables |
 | `mbb_top88.jl` | MBB 60×20 and 150×50 against top88 (Andreassen et al. 2011): Fig. 4 (PDE filter, published) and top88.m run in Octave with its density filter (`data/top88`: CSV and the Octave driver to regenerate them; the code of top88 is not included) |
 | `mbb_simpl.jl` | MBB 768×256 against SiMPL (Kim, Lazarov, Surowiec, Keith, arXiv:2411.19421) |
 | `cantilever3d.jl` | 3D cantilever 24×12×12: Taylor tests, symmetry, OC and SiMPL |
 | `bridge_takezawa.jl` | bridge 200×100 with the double well against Takezawa, Nishiwaki and Kitamura (2010): J = 23.3 |
 | `mesh_double_well.jl` | cantilever with the double well on 100×50, 200×100 and 400×200 with physical κ and T: mesh independence of J |
-| `otomori_levelset88.jl` | cantilever 80×64 of levelset88 (Otomori et al. 2015) with `ReactionDiffusion` (`Ersatz()`, `:physical`, `phi_bc = :zero_boundary`) against the literal code run in Octave (`data/levelset88`): compliance, volume and design, table and SVG figure; a comparison, not a reproduction |
+| `otomori_levelset88.jl` | cantilever 80×64 of levelset88 (Otomori et al. 2015) with the reaction–diffusion level set (`ReactionDiffusion`, `Ersatz()`, `phi_bc = :zero_boundary`) against the literal code run in Octave (`data/levelset88`): compliance, volume and design, table and SVG figure; a comparison, not a reproduction |
+| `mbb_methods.jl` | MBB 240×80 with physical parameters and the six methods (density OC and density SiMPL with P0 and P1 designs, the reaction–diffusion level set, the reaction–diffusion density), changing only the design variables and the method: `J_bin` within 5 % of density SiMPL P0 |
+| `mbb_kim2020.jl` | the first stage (loop 1) of the half MBB beam of Kim et al. (2020) with the reaction–diffusion density and `KIM2020`, 160×53 and 320×106, against their Table 4 (3.49e-5, 132 iterations, grey 18.68 %): J within 5 % |
+| `mesh_study.jl` | MBB (120×40, 240×80, 480×160) and cantilever (100×50, 200×100, 400×200) with physical lengths, density SiMPL P0 and the reaction–diffusion level set: between h/2 and h/4 `J_bin` within 1 %, the same holes, iterations within ± 25 % |
 
 Each script prints its Markdown table with the machine, the threads and the Julia version, then the fixed report table.

@@ -1,5 +1,8 @@
 # SVG figures without a plotting package: 0/1 designs side by side (the reference first) and histories of the
-# objective. Used by otomori_levelset88.jl; the benchmarks use it for every figure with a reference.
+# objective (`design_figure`), and grids of 0/1 designs (`design_grid`). Every figure of the bank shows its reference.
+
+# the label of a tick of the y axis: an integer as before, other values with %g
+_tick(J) = isinteger(J) ? string(Int(J)) : @sprintf("%g", J)
 
 """
     design_figure(path; designs, curves, vlines = (), ylabel, xlabel, note = "", xmax = 200,
@@ -56,7 +59,7 @@ function design_figure(path; designs, curves, vlines = (), ylabel, xlabel, note 
   println(io, """<text x="$x0" y="22">$ylabel</text>""")
   println(io, """<rect x="$x0" y="$y0" width="$gw" height="$gh" fill="none" stroke="#999"/>""")
   for J in lo:ystep:hi
-    println(io, """<line x1="$(x0 - 4)" x2="$x0" y1="$(Y(J))" y2="$(Y(J))" stroke="#999"/><text x="$(x0 - 8)" y="$(Y(J) + 4)" text-anchor="end">$(Int(J))</text>""")
+    println(io, """<line x1="$(x0 - 4)" x2="$x0" y1="$(Y(J))" y2="$(Y(J))" stroke="#999"/><text x="$(x0 - 8)" y="$(Y(J) + 4)" text-anchor="end">$(_tick(J))</text>""")
   end
   for it in xticks
     println(io, """<line x1="$(X(it))" x2="$(X(it))" y1="$(y0 + gh)" y2="$(y0 + gh + 4)" stroke="#999"/><text x="$(X(it))" y="$(y0 + gh + 18)" text-anchor="middle">$it</text>""")
@@ -76,6 +79,50 @@ function design_figure(path; designs, curves, vlines = (), ylabel, xlabel, note 
     println(io, """<line x1="$(x0 + 190)" x2="$(x0 + 215)" y1="$yl" y2="$yl" stroke="$(c.color)" stroke-width="1.5"$(dash(c))/><text x="$(x0 + 220)" y="$(yl + 4)">$(c.label)</text>""")
   end
   isempty(note) || println(io, """<text x="$x0" y="$(y0 + gh + 52)" font-size="11">$note</text>""")
+  println(io, "</svg>")
+  write(path, take!(io))
+end
+
+"""
+    design_grid(path; designs, ncol = length(designs), note = "", gap = 20)
+
+Writes an SVG with the 0/1 designs of `designs` in a grid of `ncol` columns, row by row: tuples
+`(str, (title1, title2), cell)`, `str[i, j]` true where cell `(i, j)` is solid (`i` along x, `j` along y from the
+bottom), drawn with `cell` pixels per cell (so that designs on different meshes have the same physical size). The
+reference goes first and its title says so. `note` is a line under the grid.
+"""
+function design_grid(path; designs, ncol = length(designs), note = "", gap = 20)
+  nrow = cld(length(designs), ncol)
+  pw(d) = size(d[1], 1) * d[3]
+  ph(d) = size(d[1], 2) * d[3]
+  colw = [maximum(pw(designs[k]) for k in c:ncol:length(designs)) for c in 1:min(ncol, length(designs))]
+  rowh = [maximum(ph(designs[k]) for k in (r-1)*ncol+1:min(r * ncol, length(designs))) + 40 for r in 1:nrow]
+  W = sum(colw) + (length(colw) + 1) * gap
+  H = sum(rowh) + (nrow + 1) * gap + (isempty(note) ? 0 : 20)
+  io = IOBuffer()
+  println(io, """<svg xmlns="http://www.w3.org/2000/svg" width="$W" height="$H" font-family="sans-serif" font-size="13" shape-rendering="crispEdges">""")
+  println(io, """<rect width="$W" height="$H" fill="white"/>""")
+  for (k, (str, title, cell)) in enumerate(designs)
+    r, c = divrem(k - 1, ncol) .+ 1
+    x0 = gap * c + sum(colw[1:c-1]; init = 0)
+    y0 = gap * r + sum(rowh[1:r-1]; init = 0)
+    NX, NY = size(str)
+    println(io, """<text x="$x0" y="$(y0 + 13)">$(title[1])</text><text x="$x0" y="$(y0 + 29)">$(title[2])</text>""")
+    println(io, """<rect x="$x0" y="$(y0 + 38)" width="$(NX * cell)" height="$(NY * cell)" fill="none" stroke="#999"/>""")
+    for j in 1:NY
+      y = y0 + 38 + (NY - j) * cell
+      i = 1
+      while i <= NX                                       # runs of material along a row
+        str[i, j] || (i += 1; continue)
+        i0 = i
+        while i <= NX && str[i, j]
+          i += 1
+        end
+        println(io, """<rect x="$(x0 + (i0 - 1) * cell)" y="$y" width="$((i - i0) * cell)" height="$(cell + 0.5)" fill="black"/>""")
+      end
+    end
+  end
+  isempty(note) || println(io, """<text x="$gap" y="$(H - 10)" font-size="11">$note</text>""")
   println(io, "</svg>")
   write(path, take!(io))
 end

@@ -1,7 +1,7 @@
 # Runs the validation cases one after another, each in its own Julia process (the threads of this one), and joins
 # their fixed report tables into results/report.csv and results/report.md (with the figures in the same folder).
 #
-#   julia --project=validation -t 4 validation/run_all.jl [case ...]      # all: about 17 min (Mac M5 Max, 4 threads)
+#   julia --project=validation -t 4 validation/run_all.jl [case ...]      # all: about 29 min (Mac M5 Max, 4 threads)
 #
 # The cases are the scripts of this folder (without .jl); with no argument, all of CASES. The output folder is
 # validation/results, or ENV["HYPERSHAPE_RESULTS"]. Each case writes its output (stdout and stderr, in order) to
@@ -9,7 +9,8 @@
 # does not hold (the scripts exit with code 1). The others still run; run_all exits with code 1 if any failed.
 isdefined(@__MODULE__, :write_report) || include(joinpath(@__DIR__, "common", "report.jl"))
 
-const CASES = ["mbb_top88", "mbb_simpl", "cantilever3d", "bridge_takezawa", "mesh_double_well", "otomori_levelset88"]
+const CASES = ["mbb_top88", "mbb_simpl", "cantilever3d", "bridge_takezawa", "mesh_double_well", "otomori_levelset88",
+               "mbb_methods", "mbb_kim2020", "mesh_study"]
 
 """
     run_all(cases = CASES; dir = results_dir(), scripts = @__DIR__, project = @__DIR__, known = CASES, io = stdout)
