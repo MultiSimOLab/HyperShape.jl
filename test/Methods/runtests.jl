@@ -597,7 +597,7 @@ same_history(a, b) = all(isequal(getproperty(a, c), getproperty(b, c)) for c in 
       end
       @test oc.move == 0.2                                    # the move of the OC is restored at the end
       out = String(take!(io))
-      @test occursin(adapt === nothing ? "OC: move 0.2 · fixed (top88)" : "adaptive per entry ×0.7/×1.2, floor 0.001", out)
+      @test occursin(adapt === nothing ? "OC: move 0.2 (continued) · fixed (top88)" : "adaptive per entry ×0.7/×1.2, floor 0.001", out)
     end
     @test_throws ArgumentError Continuation(move = OC() => [0.2, -0.1]; every = 2)
     @test_throws ArgumentError Continuation(move = OC() => [0.2, 5e-4]; every = 2)   # below move_min
@@ -609,7 +609,7 @@ same_history(a, b) = all(isequal(getproperty(a, c), getproperty(b, c)) for c in 
     io = IOBuffer()
     solve!(q.problem, DensityMethod(oc); maxiter = 1, stop = nothing, io, verbose = 1,
            continuation = Continuation(move = oc => [0.1, 0.05]; every = 2))
-    @test occursin("OC: move 0.1 ·", String(take!(io)))
+    @test occursin("OC: move 0.1 (continued) ·", String(take!(io)))
     @test_throws ArgumentError (OC().move = 0.1)
     @test_throws ArgumentError OC(adapt = (1.2, 0.7))
     @test_throws ArgumentError OC(move_min = 0.5)

@@ -525,7 +525,8 @@ was scaled towards the lower bound, `nothing` if it was not) and `multipliers` (
 last multiplier reported by the optimiser for a native constraint, the final `λ` of the augmented Lagrangian, after
 its last update, for the others) and `problem` (the [`Optimization`](@ref) of the last stretch of the run: the problem
 given to `solve!`, or the last one built by a rebuild of the `discretization`). The full state of the run is in
-`problem.state[]` ([`OptState`](@ref)).
+`problem.state[]` ([`OptState`](@ref)). `show(result)` gives the objective also unscaled (with the scale of the
+objective of `problem`).
 """
 struct OptResult{Z,S}
   status::Symbol
@@ -992,10 +993,12 @@ the maps of the physical fields with their parameters, the scale of each functio
 parameters of the optimiser, continuation, stopping criteria and failure handling, each marked when it is a default),
 the events (continuation jumps, rejected steps, stalls, a scaled start), a closing ✓/⚠/✗ line with the objective
 also in the units of the user (unscaled), a line with each constraint at the last design in its units (a `Volume` also
-as a fraction of its domain) and its scaled violation, and a summary of solves and time; `2` also a row per iteration,
-with a one-line legend above the first one: iteration, objective (scaled), its relative change, the constraint
-(scaled; `max viol` with several; red beyond its tolerance), optimality measure `kkt`, stationarity measure `S`,
-change of z, step, multiplier, continued parameters, monitors, the solves of the iteration and time. Only the
+as a fraction of its domain) and its scaled violation, and a summary of solves and time (the values in the units of the
+user are printed, not returned: `result.objective` and `history` are scaled); `2` also a row per iteration, with a
+legend as the last line of the banner: iteration, objective (scaled), its relative change, the constraint
+(scaled; `max viol` with several; its name cut to 12 characters; red beyond its tolerance), optimality measure `kkt`,
+stationarity measure `S`, change of z, step, multiplier, monitors, the solves of the iteration and time (the
+continued parameters have no column: each jump is an event, after which the header is printed again). Only the
 columns that the method fills are shown: no `kkt` when the optimiser does not compute it (OC, `ReactionDiffusion`),
 no `S` with `ReactionDiffusion`, no constraint and multiplier without constraints, and only the counters of solves
 that can happen (`f` forward, `a` adjoint, `F` filter, `s` the solves of the step for a method that counts them, see
@@ -1107,7 +1110,7 @@ function solve!(problem::Optimization, method::AbstractMethod; maxiter = nothing
   start_design!(method, problem)               # before any evaluation and any scale :initial
   native = _native_split(problem, opt, augmented_lagrangian(method))
   pr = _Printer(io, verbose, schedule, keys(monitors), length(problem.constraints) > 1)
-  _set_columns!(pr, problem, opt, maxiter)
+  pr.level >= 1 && _set_columns!(pr, problem, opt, maxiter)     # (what the screen shows: nothing at verbose = 0)
   cont_names = schedule === nothing ? () : schedule.names
 
   k0, stage, stage_iters = 0, schedule === nothing ? 0 : 1, 0

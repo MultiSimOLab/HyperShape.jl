@@ -93,8 +93,8 @@ PDE filter (Lazarov and Sigmund, 2011): the filtered field ρ̃ solves `a(ρ̃, 
 
 - **Short form** (the usual filter): `a(ρ̃, v) = ∫(r² ∇ρ̃⋅∇v + ρ̃ v)dΩ` with `r = rmin / (2√3)`, homogeneous Neumann
   conditions, on a Lagrangian space of degree `order` (continuous) over the triangulation of `dΩ`. `kwargs` go to
-  HyperFEM's `StaticLinearModel` (for example `ls = LUSolver()`, `ls = CGSolver(…)` or a PETSc solver; without `ls`
-  HyperFEM's default solver is used), `model_backend` is passed to it as its `backend` (who assembles the matrix;
+  HyperFEM's `StaticLinearModel` (for example `ls = LUSolver()`, `ls = CGSolver(…)` or a PETSc solver; without `ls`,
+  `LUSolver()`), `model_backend` is passed to it as its `backend` (who assembles the matrix;
   HyperFEM's default if omitted) and `solve` goes to the `LinearOperator` (default: assemble when the matrix changes).
 - **General form**: `op` is a [`LinearOperator`](@ref) whose model carries the bilinear form and the solver written
   by the user (Robin terms, Dirichlet conditions, anisotropy…). The bilinear form must be symmetric (the same solve
@@ -128,12 +128,15 @@ function HelmholtzFilter(dΩ::Gridap.CellData.Measure; rmin::Real, order::Intege
   V = TestFESpace(Ω, ReferenceFE(lagrangian, Float64, order); conformity = :H1)
   U = TrialFESpace(V)
   r2 = (rmin / (2sqrt(3)))^2
-  solver = solve !== nothing ? "solve function of the user" :
-           haskey(kwargs, :ls) ? string(nameof(typeof(kwargs[:ls]))) : "LUSolver (default)"
-  a = _HelmholtzForm(r2, dΩ, Float64(rmin), solver)
-  model = model_backend === nothing ? StaticLinearModel(a, U, V, NothingBC(); kwargs...) :
-                                      StaticLinearModel(a, U, V, NothingBC(); backend = model_backend, kwargs...)
+  a(u, v) = ∫(r2 * ∇(u) ⋅ ∇(v) + u * v)dΩ
+  # the solver is HyperShape's default, LUSolver(), when none is given (what the banner says)
+  given = haskey(kwargs, :ls)
+  kw = given ? kwargs : (; ls = LUSolver(), kwargs...)
+  model = model_backend === nothing ? StaticLinearModel(a, U, V, NothingBC(); kw...) :
+                                      StaticLinearModel(a, U, V, NothingBC(); backend = model_backend, kw...)
   op = solve === nothing ? LinearOperator(model) : LinearOperator(model; solve)
+  ls = string(nameof(typeof(kw[:ls]))) * (given ? "" : " (default)")
+  _filter_labels()[op] = "rmin = $(_label_number(rmin)), " * (solve === nothing ? ls : "solve function of the user, ls $ls")
   HelmholtzFilter(op, dΩ, backend)
 end
 
@@ -404,30 +407,25 @@ _pointwise(::Identity) = true
 _pointwise(::TanhProjection) = true
 _pointwise(::PointwiseMap) = true
 
-# the bilinear form of the short form of HelmholtzFilter, a callable so that the banner of solve! can show rmin and
-# the solver of the filter (the same operations as `(u, v) -> ∫(r2 * ∇(u) ⋅ ∇(v) + u * v)dΩ`)
-struct _HelmholtzForm{R,M} <: Function
-  r2::R
-  measure::M
-  rmin::Float64
-  solver::String       # for the banner: the solver given (`ls`), a solve function of the user or the default
+# the description of the filters built by the short form of HelmholtzFilter (rmin, solver), for the banner of solve!;
+# keyed by the LinearOperator of the filter (a filter built from an operator of the user has none)
+# (made at the first use, not at precompilation)
+const _FILTER_LABELS = Ref{Union{Nothing,WeakKeyDict{LinearOperator,String}}}(nothing)
+function _filter_labels()
+  d = _FILTER_LABELS[]
+  d === nothing && (d = _FILTER_LABELS[] = WeakKeyDict{LinearOperator,String}())
+  d
 end
-(f::_HelmholtzForm)(u, v) = ∫(f.r2 * ∇(u) ⋅ ∇(v) + u * v)f.measure
 
 # the text of a stage in the banner of solve! (`nothing`: not shown, the identity and the mask of a frozen zone)
-_label_number(x) = isinteger(x) && abs(x) < 1e6 ? string(Int(x)) : string(round(x; sigdigits = 4))
+_label_number(x) = (r = round(Float64(x); sigdigits = 6); isinteger(r) && abs(r) < 1e15 ? string(Int(r)) : string(r))
 stage_label(s) = (n = string(nameof(typeof(s))); (endswith(n, "Stage") ? n[1:end-5] : n) * "()")
 stage_label(::IdentityStage) = nothing
 stage_label(::MaskStage) = nothing
 stage_label(s::TanhStage) = "TanhProjection(β = $(_label_number(s.h.β)), η = $(_label_number(s.h.η)))"
 stage_label(::PointwiseStage) = "PointwiseMap"
 stage_label(::CellMeanStage) = "CellMean()"
-function stage_label(s::FilterStage)
-  m = s.op.model
-  f = hasproperty(m, :bf) ? getproperty(m, :bf) : nothing
-  f isa _HelmholtzForm ? "HelmholtzFilter(rmin = $(_label_number(f.rmin)), $(f.solver))" :
-                         "HelmholtzFilter(operator of the user)"
-end
+stage_label(s::FilterStage) = "HelmholtzFilter(" * get(_filter_labels(), s.op, "operator of the user") * ")"
 
 # whether the stage has a derivative with respect to its input (Step() has none)
 is_differentiable(s) = true

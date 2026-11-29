@@ -395,9 +395,10 @@ target 0.5, the design volume leaves the physical one at 0.64–0.68, the physic
   `constraint_tol`.
 - **Screen output:** `verbose = 2` (default) prints a banner (with the maps of the physical fields, the scales of the
   functionals and the parameters of the optimiser), a row per iteration (objective, its relative change,
-  constraint, optimality measure, stationarity, change, step, multiplier, continued parameters, monitors, solves,
-  time; only the columns that the method fills, and only the counters of solves that can happen, explained by a
-  legend above the table), the events, a closing line with the objective also unscaled, the constraints at the last
+  constraint, optimality measure, stationarity, change, step, multiplier, monitors, solves,
+  time; only the columns that the method fills, no column for the continued parameters (their jumps are events),
+  and only the counters of solves that can happen, explained by a legend, the last line of the banner), the events,
+  a closing line with the objective also unscaled, the constraints at the last
   design in their units and the solves of the call; `1` omits the rows; `0` prints nothing. The output goes to `io`.
   For a method whose step solves linear systems of its own (`ReactionDiffusion`), the column of solves has the
   counter `s` and the

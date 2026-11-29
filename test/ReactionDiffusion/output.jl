@@ -20,7 +20,10 @@ _rd_rows(out) = filter(l -> occursin(r"^\s+\d+\s+-?\d\.\d{6}e[+-]\d\d", l), spli
       @test !occursin("kkt", h) && !occursin(" S ", h) && occursin(" f/s ", h) && occursin(" volume ", h)
       @test textwidth(h) <= 100 && length(_rd_rows(out)) == 3 && all(l -> textwidth(l) <= 100, _rd_rows(out))
       @test all(l -> occursin(r"\s\d+/\d+\s+\d+\.\d{3}$", l), _rd_rows(out))
-      @test occursin("  f/s: forward/step solves of the iteration · objective and volume scaled (see scales)\n", out)
+      # the legend is the last line of the banner; the volume has scale Vmax = 1 here, so only the objective is scaled
+      @test occursin("  derivatives: not checked (check them with check_consistency(problem))\n" *
+                     "  f/s: forward/step solves of the iteration · objective scaled (see scales)\n", out)
+      @test textwidth(first(split(out, '\n'))) == textwidth(h)        # the title bar as wide as the table
       @test occursin("  maps: $maps\n", out)
       @test occursin("  scales: objective :initial (its first value) · volume 1 (Vmax, default)\n", out)
       g = r.history.constraints.volume[end]
@@ -28,5 +31,16 @@ _rd_rows(out) = filter(l -> occursin(r"^\s+\d+\s+-?\d\.\d{6}e[+-]\d\d", l), spli
                      @sprintf("%.4f", (g + 1) / 2) * " ≤ 0.5), scaled violation ", out)
       @test occursin(" unscaled, scale :initial ", out)
     end
+  end
+  @testset "an objective without a state: the counter s alone" begin
+    c = rd_cantilever(; nx = 20, ny = 10, design = :density)
+    dΩ = c.dΩ.domain
+    J = Functional(θ -> sum(∫((θ.χ - 0.3) * (θ.χ - 0.3))dΩ), c.θ; dJdθ = θ -> (χ = δ -> ∫(2.0 * (θ.χ - 0.3) * δ)dΩ,), scale = 1.0)
+    io = IOBuffer()
+    solve!(Optimization(c.z; objective = J, constraints = (volume = c.Vol,)), rd(); maxiter = 2, stop = nothing, verbose = 2, io)
+    out = String(take!(io))
+    h = _rd_header(out)
+    @test occursin(" s ", h) && !occursin("f/", h) && occursin("  s: step solves of the iteration\n", out)
+    @test all(l -> textwidth(l) == textwidth(h), _rd_rows(out))
   end
 end
