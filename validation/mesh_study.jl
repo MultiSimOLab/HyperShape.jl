@@ -1,8 +1,11 @@
 # Mesh study with physical parameters: the MBB beam (compliance_geometry(:mbb), rmin = 0.06) on 120 × 40, 240 × 80 and
-# 480 × 160 and the cantilever 2 × 1 (compliance_geometry(:cantilever), rmin = 0.048) on 100 × 50, 200 × 100 and
-# 400 × 200 (h, h/2, h/4), with one density method (density SiMPL, P0) and the reaction–diffusion level set
-# (Ersatz()); the filter radius, the dimensionless τ = 2e-4 (κ = τ|D|: 6e-4 on the MBB, 4e-4 on the cantilever),
-# Emin = 1e-3, the loads and the volume are the same on every mesh, and every run uses its default stop.
+# 480 × 160, the cantilever 2 × 1 (compliance_geometry(:cantilever), rmin = 0.048) on 100 × 50, 200 × 100 and
+# 400 × 200, and the heat conduction problem H0 (heat_geometry(:heat_flux), rmin = 0.04, kmin = 1e-3) on 100 × 100,
+# 200 × 200 and 400 × 400 (h, h/2, h/4), with one density method (density SiMPL, P0) and the reaction–diffusion level
+# set (Ersatz()); the filter radius, the dimensionless τ = 2e-4 (κ = τ|D|: 6e-4 on the MBB, 4e-4 on the cantilever,
+# 2e-4 on the heat problem), Emin = 1e-3, the loads and the volume (0.5; 0.4 in the heat problem) are the same on
+# every mesh, and every run uses its default stop. (On 50 × 50 density SiMPL ends the heat problem stalled: the
+# coarsest heat mesh is 100 × 100.)
 #
 # The designs are compared on the common finest mesh h/4 (mesh_comparison, common/problems.jl): each one is read as 0/1
 # keeping the volume, prolonged exactly to h/4 (nested meshes) and evaluated there, so that the difference between two
@@ -14,32 +17,38 @@
 # each problem and method is a result of the study, recorded in EXPECTED with the measured values: the reaction–
 # diffusion level set does not meet the 1 % (it keeps changing members between h/2 and h/4; see the Benchmarks page).
 # The script checks that every outcome is the documented one (a change in either direction is reported and exits with
-# code 1), and that every run converged with the volume at 0.5 ± 1e-3.
+# code 1), and that every run converged with the volume of its problem ± 1e-3.
 #
 # Run: julia --project=validation -t 4 validation/mesh_study.jl [output directory]
 # Writes the fixed report table mesh_study.csv/.md (J_bin there: on the own mesh, volume kept; vs ref: against the
 # design on h/4 on its mesh), the short table mesh_study_summary.md (J_bin on h/4, phase change, holes) and the figures
-# mesh_study_mbb.svg and mesh_study_cantilever.svg (rows: methods; columns: meshes; the design on h/4, the reference,
-# last) in the output directory (default validation/results or ENV["HYPERSHAPE_RESULTS"]).
+# mesh_study_mbb.svg, mesh_study_cantilever.svg and mesh_study_heat_flux.svg (rows: methods; columns: meshes; the
+# design on h/4, the reference, last) in the output directory (default validation/results or ENV["HYPERSHAPE_RESULTS"]).
 include(joinpath(@__DIR__, "common", "common.jl"))
 const OUTDIR = get(ARGS, 1, results_dir())
-const TAU, EMIN, VF = 2e-4, 1e-3, 0.5
+const TAU, EMIN = 2e-4, 1e-3
 const PROBLEMS = ((:mbb, "MBB", 0.06, ((120, 40), (240, 80), (480, 160)), 4),
-                  (:cantilever, "cantilever 2×1", 0.048, ((100, 50), (200, 100), (400, 200)), 4))
+                  (:cantilever, "cantilever 2×1", 0.048, ((100, 50), (200, 100), (400, 200)), 4),
+                  (:heat_flux, "heat H0", 0.04, ((100, 100), (200, 200), (400, 400)), 4))
 const METHODS = (bench_method("density SiMPL, P0"), bench_method("reaction–diffusion level set"))
 # the documented outcome of the rule (true: met) for each problem and method (2026-11-29, Mac M5 Max, 4 threads):
 # MBB, density SiMPL: J_bin +0.81 % but 4 holes on h/2 against 5 on h/4 (a small hole under the load grows with the
 # mesh: below π(rmin/2)² on h/2, above it on h/4); the level set: J_bin +1.48 % (MBB) and +1.27 % (cantilever)
+# heat H0 (2026-11-30, same machine): both meet it (J_bin +0.35 % and +0.38 % in the design study of the PR)
 const EXPECTED = Dict((:mbb, "density SiMPL, P0") => false, (:mbb, "reaction–diffusion level set, Ersatz()") => false,
                       (:cantilever, "density SiMPL, P0") => true,
-                      (:cantilever, "reaction–diffusion level set, Ersatz()") => false)
+                      (:cantilever, "reaction–diffusion level set, Ersatz()") => false,
+                      (:heat_flux, "density SiMPL, P0") => true,
+                      (:heat_flux, "reaction–diffusion level set, Ersatz()") => true)
 println("Mesh study (h, h/2, h/4) with physical parameters, τ = $TAU, Emin = $EMIN · ", machine(), "\n")
+# the volume fraction of each problem (its geometry)
+problem_vf(kind) = kind === :heat_flux ? heat_geometry(kind, 20, 20).vf : compliance_geometry(kind, 40, 20).vf
 
 for (kind, _, rmin, meshes, _) in PROBLEMS, entry in METHODS     # compile: whole runs on small meshes
   nx, ny = meshes[1][1] ÷ (kind === :mbb ? 3 : 2), meshes[1][2] ÷ (kind === :mbb ? 4 : 2)
   b = bench_case(kind, entry; nx, ny, rmin, Emin = EMIN)
   c = run_case(b, entry[3](b, TAU); maxiter = 400)
-  mesh_comparison([c], VF; min_area = π * (rmin / 2)^2)
+  mesh_comparison([c], c.vf; min_area = π * (rmin / 2)^2)
 end
 
 ok = true
@@ -48,6 +57,7 @@ summary = ["| problem | method | mesh | J | J_bin (own mesh) | J_bin on h/4 | vs
            "|---|---|---|---|---|---|---|---|---|---|---|---|"]
 outcomes = String[]
 for (kind, label, rmin, meshes, cell) in PROBLEMS
+  VF = problem_vf(kind)
   designs = []
   for entry in METHODS
     name = entry[1]
@@ -88,10 +98,10 @@ for (kind, label, rmin, meshes, cell) in PROBLEMS
   mkpath(OUTDIR)
   fig = joinpath(OUTDIR, "mesh_study_$(kind).svg")
   design_grid(fig; designs, ncol = length(meshes),
-              note = "$label, rmin = $rmin, τ = $TAU, Emin = $EMIN on every mesh; designs read as 0/1 keeping the volume 0.5; J_bin of each design on h/4 relative to the design on h/4 (the reference)")
+              note = "$label, rmin = $rmin, τ = $TAU, Emin = $EMIN on every mesh; designs read as 0/1 keeping the volume $VF; J_bin of each design on h/4 relative to the design on h/4 (the reference)")
   println("figure: ", fig)
 end
 println("\n", join(summary, "\n"))
 write(joinpath(OUTDIR, "mesh_study_summary.md"), join(summary, "\n") * "\n\n" * join(("- " * l for l in outcomes), "\n") * "\n")
 write_report("mesh_study", rows; title = "Mesh study (h, h/2, h/4) with physical parameters", dir = OUTDIR)
-finish(ok, "the rule between h/2 and h/4 (J_bin on h/4 within 1 %, the same holes, iterations ± 25 %) as documented for each method; converged; volume 0.5 ± 1e-3")
+finish(ok, "the rule between h/2 and h/4 (J_bin on h/4 within 1 %, the same holes, iterations ± 25 %) as documented for each method; converged; volume of the problem ± 1e-3")
