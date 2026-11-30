@@ -9,17 +9,18 @@ _solid(c::Bool) = c
 _solid(c::Real) = c >= 0.5
 
 """
-    binary_evaluator(form, l, U, V, V0; Emin)
+    binary_evaluator(form, l, U, V, V0; Emin, objective = l)
 
 The objective of a design read as 0/1 per cell (`J_bin`): a function `χ -> J` that solves `form(E, u, v) = l(v)` on
 the spaces `U`, `V` with the cell-wise modulus `E = Emin + (1 − Emin) χ_bin` (`χ_bin = χ ≥ ½`, or a `Bool` per cell;
-`V0` the P0 space of the cells) and returns `l(u)` (the compliance). Plain Gridap: it does not use the state of
-HyperShape, so it is the common evaluation of any method on the same mesh and loads.
+`V0` the P0 space of the cells) and returns `objective(u)`, a functional linear in the state (by default `l(u)`, the
+compliance; the force inverter measures the mean displacement of its output port). Plain Gridap: it does not use the
+state of HyperShape, so it is the common evaluation of any method on the same mesh and loads.
 """
-binary_evaluator(form, l, U, V, V0; Emin) = χ -> begin
+binary_evaluator(form, l, U, V, V0; Emin, objective = l) = χ -> begin
   Eh = FEFunction(V0, [Emin + (_solid(c) ? 1 - Emin : 0.0) for c in vec(χ)])
   uh = solve(AffineFEOperator((u, v) -> form(Eh, u, v), l, U, V))
-  sum(l(uh))
+  sum(objective(uh))
 end
 
 """

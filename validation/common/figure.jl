@@ -1,5 +1,6 @@
 # SVG figures without a plotting package: 0/1 designs side by side (the reference first) and histories of the
-# objective (`design_figure`), and grids of 0/1 designs (`design_grid`). Every figure of the bank shows its reference.
+# objective (`design_figure`), and grids of 0/1 designs (`design_grid`; `mirror_y` completes a half-domain with
+# symmetry). Every figure of the bank shows its reference.
 
 # the label of a tick of the y axis: an integer as before, other values with %g
 _tick(J) = isinteger(J) ? string(Int(J)) : @sprintf("%g", J)
@@ -126,3 +127,11 @@ function design_grid(path; designs, ncol = length(designs), note = "", gap = 20)
   println(io, "</svg>")
   write(path, take!(io))
 end
+
+"""
+    mirror_y(B)
+
+The whole design of a half-domain with symmetry about its bottom side (`B[i, j]`, `j` along y from the axis): the
+mirror image below it and `B` above, a design of twice the height (for the figures of the force inverter).
+"""
+mirror_y(B::AbstractMatrix) = hcat(reverse(B; dims = 2), B)

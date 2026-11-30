@@ -13,6 +13,11 @@
 #                                                  every method, the first stage of Kim et al. 2020, the mesh study):
 #                                                  one problem (compliance_geometry), several blocks of design
 #                                                  variables (design_block, BENCH_METHODS, bench_case)
+#   build_mechanism(; problem, design, …)          compliant mechanisms with springs at the ports (the force inverter):
+#                                                  mechanism_geometry, a linear objective that is not the compliance
+#   build_heat(; problem, design, …)               steady heat conduction (a flux on the boundary, H0 of GridapTopOpt
+#                                                  and the trident; a uniform source, the volume-to-point problem):
+#                                                  heat_geometry; vtp_reference reads data/vtp
 #
 # Every build_* returns at least problem, C, Vol, z, θ, dΩ, cells (a function), jbin, monitors, n, hcell, vf, dofs.
 #
@@ -39,6 +44,9 @@ function density_chain(dΩ, rmin; cellmean = false)
   filter = HelmholtzFilter(dΩ; rmin, ls = LUSolver())
   cellmean ? CellMean(dΩ) ∘ filter : filter
 end
+
+density_map(dΩ, rmin, cellmean, ::Nothing) = density_chain(dΩ, rmin; cellmean)
+density_map(dΩ, rmin, cellmean, projection) = projection ∘ density_chain(dΩ, rmin; cellmean)
 
 design_space(model, order) = order == 0 ? TestFESpace(model, ReferenceFE(lagrangian, Float64, 0); conformity = :L2) :
                                           TestFESpace(model, ReferenceFE(lagrangian, Float64, 1); conformity = :H1)
@@ -138,6 +146,23 @@ function mbb(; case, nx, ny, order = 0, opt = OC(), vf, rmin, Emin, maxiter = 20
   c = run_case(b, b.method(opt); maxiter, verbose, stop)
   merge(c, (; ρ = c.cells))
 end
+
+"""
+    vtp_reference(n)
+
+The reference of `data/vtp` (the volume-to-point problem on `n × n` cells solved by the reference driver in Octave,
+the formulation of the row "P0, cell mean, OC as top88"): the history `J` (the objective of the design before the
+update of each iteration), its iterations, the final physical design `xPhys` as cell values in Gridap's order (x
+fastest, y upwards) and the filter radius `rmin` of the run. See `data/vtp/README.md`.
+"""
+function vtp_reference(n)
+  dir = joinpath(@__DIR__, "..", "data", "vtp")
+  rows = [parse.(Float64, split(l, ",")) for l in readlines(joinpath(dir, "vtp_$(n)x$(n)_hist.csv"))[2:end]]
+  x = parse.(Float64, readlines(joinpath(dir, "vtp_$(n)x$(n)_xPhys.csv")))
+  (; J = [r[2] for r in rows], iterations = length(rows), xPhys = x, rmin = VTP_REFERENCE_RMIN[n])
+end
+"the filter radius of the runs of data/vtp (domain units: 2 cells on 100 × 100 and on 40 × 40)"
+const VTP_REFERENCE_RMIN = Dict(40 => 0.05, 100 => 0.02)
 
 """
     top88_reference(nx, ny)
@@ -440,7 +465,8 @@ function compliance_geometry(problem, nx, ny)
 end
 
 """
-    design_block(model, design; vf, order = nothing, rmin = nothing, Emin, init = nothing, volume_scale = nothing)
+    design_block(model, design; vf, order = nothing, rmin = nothing, Emin, init = nothing, volume_scale = nothing,
+                 cellmean = false, projection = nothing)
 
 A block of design variables on `model` with its material law and its volume constraint, independent of the physics:
 - `design = :density`: a density (P0 with `order = 0`, the default, P1 with `order = 1`) in [0, 1], the Helmholtz
@@ -450,21 +476,25 @@ A block of design variables on `model` with its material law and its volume cons
   for `ReactionDiffusion` (the reaction–diffusion level set).
 - `design = :rd_density`: a density φ ∈ [0, 1] (P1, start `init`, default the volume fraction) read as it is, SIMP;
   for `ReactionDiffusion` (the reaction–diffusion density).
-`order` and `rmin` are only for `:density` (an error elsewhere: they would be ignored). `volume_scale`: the scale of
-the `Volume` (default: its own, the target volume `vf |Ω|`). Returns `z`, `θ`, `dΩ` (the measure of the weak forms),
+`order`, `rmin` and `cellmean` are only for `:density` (an error elsewhere: they would be ignored). With
+`cellmean = true` the physical density is the cell mean of the filtered field (`CellMean(dΩ) ∘ HelmholtzFilter`, the
+`xPhys` of top88 and of the reference code of the volume-to-point problem). `volume_scale`: the scale of the `Volume`
+(default: its own, the target volume `vf |Ω|`). `projection`: a map applied after the filter (and the cell mean),
+such as a `TanhProjection` whose β a `Continuation` raises (only for `:density`). Returns `z`, `θ`, `dΩ` (the measure of the weak forms),
 `E`, `dE` (the law of the material `θ.χ` and its derivative), `Vol` and `vscale`.
 """
-function design_block(model, design; vf, order = nothing, rmin = nothing, Emin, init = nothing, volume_scale = nothing)
+function design_block(model, design; vf, order = nothing, rmin = nothing, Emin, init = nothing, volume_scale = nothing,
+                      cellmean = false, projection = nothing)
   Ω = Triangulation(model)
-  design === :density || (order === nothing && rmin === nothing) ||
-    throw(ArgumentError("design_block: order and rmin are only for design = :density (got design = $design)"))
+  design === :density || (order === nothing && rmin === nothing && !cellmean && projection === nothing) ||
+    throw(ArgumentError("design_block: order, rmin, cellmean and projection are only for design = :density (got design = $design)"))
   vkw = volume_scale === nothing ? (;) : (; scale = volume_scale)
   simp = (ρ -> Emin + ρ^3 * (1 - Emin)), (ρ -> 3ρ^2 * (1 - Emin))
   if design === :density
     rmin === nothing && throw(ArgumentError("design_block: design = :density needs the filter radius rmin"))
     dΩ = Measure(Ω, 2)
     z, x, θ = single_field_design(:χ, design_space(model, something(order, 0)); bounds = (0.0, 1.0),
-                                  init = something(init, vf), map = HelmholtzFilter(dΩ; rmin, ls = LUSolver()))
+                                  init = something(init, vf), map = density_map(dΩ, rmin, cellmean, projection))
     E, dE = simp
     Vol = Volume(θ, dΩ; max_fraction = vf, vkw...)
   elseif design === :levelset
@@ -520,8 +550,172 @@ function build_compliance(; problem, design, nx, ny, Emin = 1e-3, design_kwargs.
      design, vscale, dofs = num_free_dofs(U))
 end
 
-"the volume fraction that the constraint of a run of `build_compliance` sees (any scale of the volume)"
+"the volume fraction that the constraint of a run of `build_compliance`, `build_mechanism` or `build_heat` sees (any scale of the volume)"
 volume_fraction(c) = c.vf + c.result.history.constraints.volume[end] * c.vscale / prod(c.L)   # g = (V − vf)|Ω|/s
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Compliant mechanisms: a unit input force on a port, springs on the input and output ports, and the objective the mean
+# displacement of the output port along a direction (negative: the mechanism inverts the motion). The force inverter
+# today; another mechanism (a gripper) is another geometry of the same builder (another case of mechanism_geometry).
+
+"""
+    mechanism_geometry(problem, nx, ny)
+
+The geometry, supports and ports of a compliant mechanism (E = 1 in the solid, plane stress, ν = 0.3), with the ports
+and supports on physical widths (a multiple of the cell size: checked):
+- `:inverter`: the force inverter on the upper half of the unit square, (0, 1) × (0, ½), symmetry u₂ = 0 on y = 0,
+  clamped on x = 0 for y ≥ 0.45; input port x = 0, y ≤ 0.05 (force along +x), output port x = 1, y ≤ 0.05 (the
+  displacement along +x is measured); volume fraction 0.3.
+Returns the model, the triangulation, the boundary conditions, the measures of the ports `dΓin`, `dΓout`, the
+directions of the input force and of the measured displacement `din`, `dout`, the widths of the ports `win`, `wout`,
+the Lamé constants, the volume fraction, the size of the domain and the mesh.
+"""
+function mechanism_geometry(problem, nx, ny)
+  problem === :inverter || throw(ArgumentError("mechanism_geometry: problem must be :inverter, got $problem"))
+  L, w, ν, vf = (1.0, 0.5), 0.05, 0.3, 0.3
+  model = CartesianDiscreteModel((0, 1, 0, 0.5), (nx, ny))
+  labels = get_face_labeling(model)
+  add_tag_from_vertex_filter!(labels, "in", model, x -> x[1] < 1e-9 && x[2] < w + 1e-9)
+  add_tag_from_vertex_filter!(labels, "out", model, x -> x[1] > 1 - 1e-9 && x[2] < w + 1e-9)
+  add_tag_from_vertex_filter!(labels, "clamp", model, x -> x[1] < 1e-9 && x[2] > 0.5 - w - 1e-9)
+  add_tag_from_vertex_filter!(labels, "sym", model, x -> x[2] < 1e-9)
+  bc = BoundaryConditions(BoundaryCondition("sym", VectorValue(0.0, 0.0); mask = (false, true)),
+                          BoundaryCondition("clamp", VectorValue(0.0, 0.0)))
+  Ω = Triangulation(model)
+  dΓin = Measure(BoundaryTriangulation(model; tags = "in"), 2)
+  dΓout = Measure(BoundaryTriangulation(model; tags = "out"), 2)
+  for (name, dΓ) in (("input port", dΓin), ("output port", dΓout),
+                     ("clamp", Measure(BoundaryTriangulation(model; tags = "clamp"), 2)))
+    abs(sum(∫(1.0)dΓ) - w) <= 1e-9 * w ||
+      throw(ArgumentError("mechanism_geometry: the $name of $problem on $(nx)×$(ny) is $(sum(∫(1.0)dΓ)) wide, not $w"))
+  end
+  λ, μ = ν / (1 - ν^2), 1 / (2(1 + ν))
+  e1 = VectorValue(1.0, 0.0)
+  (; model, Ω, bc, dΓin, dΓout, din = e1, dout = e1, win = w, wout = w, λ, μ, vf, L, n = (nx, ny))
+end
+
+"""
+    build_mechanism(; problem = :inverter, design, nx, ny, kin = 0.1, kout = 0.1, Emin = 1e-3, design_kwargs...)
+
+A compliant mechanism: the geometry of `mechanism_geometry(problem, nx, ny)`, a unit input force spread over the
+input port, springs of total stiffness `kin` and `kout` spread over the input and output ports (terms of the bilinear
+form), and the objective `J = (1/wout) ∫ u ⋅ dout dΓout`, the mean displacement of the output port (minimised:
+negative when the mechanism inverts the motion). Its adjoint is not the state: `AdjointProblem(SymmetricState(); …)`
+(the operator is symmetric, the factorisation is reused) and `dJdu = LinearInState()`. The block of design variables
+is `design_block(model, design; Emin, design_kwargs...)`. Built without optimising; returns the keys common to every
+`build_*`, the geometry, `kind`, `design`, `vscale`, `kin` and `kout`; `jbin` evaluates `J` on a 0/1 design.
+"""
+function build_mechanism(; problem = :inverter, design, nx, ny, kin = 0.1, kout = 0.1, Emin = 1e-3, design_kwargs...)
+  g = mechanism_geometry(problem, nx, ny)
+  (; model, Ω, bc, dΓin, dΓout, din, dout, win, wout, λ, μ, vf) = g
+  (; z, θ, dΩ, E, dE, Vol, vscale) = design_block(model, design; vf, Emin, design_kwargs...)
+  σ = e -> λ * tr(e) * one(e) + 2μ * e
+  V = TestFESpace(Ω, ReferenceFE(lagrangian, VectorValue{2,Float64}, 1), bc; conformity = :H1)
+  U = TrialFESpace(V, bc, 1.0)
+  ki, ko, fi, mo = kin / win, kout / wout, 1 / win, 1 / wout
+  springs = (u, v) -> ∫(ki * (u ⋅ din) * (v ⋅ din))dΓin + ∫(ko * (u ⋅ dout) * (v ⋅ dout))dΓout
+  a = (u, v) -> ∫((E ∘ θ.χ) * (ε(v) ⊙ (σ ∘ ε(u))))dΩ + springs(u, v)
+  l = v -> ∫(fi * (v ⋅ din))dΓin
+  jout = u -> ∫(mo * (u ⋅ dout))dΓout
+  S = StateOperator(StaticLinearModel(l, a, U, V, bc; ls = LUSolver(), backend = :compiled), θ;
+        adjoint = AdjointProblem(SymmetricState(); sensitivity = (u, q) -> (δ -> ∫((dE ∘ θ.χ) * (ε(q) ⊙ (σ ∘ ε(u))) * δ)dΩ)))
+  C = Functional((u, θ) -> jout(u), S; dJdu = LinearInState(), scale = 1.0)
+  prob = Optimization(z; objective = C, constraints = (volume = Vol,))
+  V0 = design_space(model, 0)
+  dΩ2, dΩ4 = Measure(Ω, 2), Measure(Ω, 4)
+  hcell = g.L ./ g.n
+  cells = () -> (functional_value(Vol, prob.ctx); collect(assemble_vector(v -> ∫(θ.χ * v)dΩ4, V0)) ./ prod(hcell))
+  jbin = binary_evaluator((Eh, u, v) -> ∫(Eh * (ε(v) ⊙ (σ ∘ ε(u))))dΩ2 + springs(u, v), l, U, V, V0; Emin, objective = jout)
+  (; g..., problem = prob, C, Vol, z, θ, dΩ, cells, jbin, monitors = (grey = Grey(θ, dΩ),), hcell, kind = problem,
+     design, vscale, dofs = num_free_dofs(U), kin, kout)
+end
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Steady heat conduction: k = kmin + (1 − kmin) ρ³ (densities) or kmin + (1 − kmin) χ (level set), T = 0 on a sink,
+# J = ∫ q T, the thermal compliance (self-adjoint).
+
+"""
+    heat_geometry(problem, nx, ny)
+
+The geometry, sink and heat load of a heat conduction benchmark on the unit square (conductivity 1 in the solid),
+with the sink and the flux on physical widths (a multiple of the cell size: checked):
+- `:heat_flux` (H0, the thermal problem of GridapTopOpt, Wegert et al. 2024): T = 0 on x = 0 for y ≤ 0.2 and y ≥ 0.8,
+  a flux density q = 1 entering on x = 1 for |y − ½| ≤ 0.1 (total 0.2); kmin = 1e-3; volume fraction 0.4.
+- `:heat_trident` (H3): T = 0 on x = 0 for |y − ½| ≤ 0.05, a total flux 1 entering through three patches of width 0.2
+  at the middle of the other three sides (q = 1/0.6); kmin = 1e-3; volume fraction 0.4.
+- `:heat_vtp` (volume-to-point, Bejan 1997): a uniform heat generation q = 1 in the domain (total 1), T = 0 on y = 0
+  for |x − ½| ≤ 0.05, the rest insulated; a second conductor k0 = 1e-2 (contrast 100); volume fraction 0.2. With
+  q = 1 on the unit square, J is the mean temperature.
+Returns the model, the triangulation, the boundary conditions, the measure `dq` and the density `q` of the heat load
+(`source`: `:boundary` or `:domain`), the default `kmin`, the volume fraction, the size of the domain and the mesh.
+"""
+function heat_geometry(problem, nx, ny)
+  T = 1e-9
+  near(v, c, hw) = abs(v - c) <= hw + T
+  model = CartesianDiscreteModel((0, 1, 0, 1), (nx, ny))
+  labels = get_face_labeling(model)
+  if problem === :heat_flux
+    sink, wsink = x -> x[1] < T && (x[2] <= 0.2 + T || x[2] >= 0.8 - T), 0.4
+    flux, wflux = x -> x[1] > 1 - T && near(x[2], 0.5, 0.1), 0.2
+    q, kmin, vf = 1.0, 1e-3, 0.4
+  elseif problem === :heat_trident
+    sink, wsink = x -> x[1] < T && near(x[2], 0.5, 0.05), 0.1
+    flux, wflux = x -> (x[1] > 1 - T && near(x[2], 0.5, 0.1)) || ((x[2] > 1 - T || x[2] < T) && near(x[1], 0.5, 0.1)), 0.6
+    q, kmin, vf = 1 / 0.6, 1e-3, 0.4
+  elseif problem === :heat_vtp
+    sink, wsink = x -> x[2] < T && near(x[1], 0.5, 0.05), 0.1
+    flux, wflux = nothing, nothing
+    q, kmin, vf = 1.0, 1e-2, 0.2
+  else
+    throw(ArgumentError("heat_geometry: problem must be :heat_flux, :heat_trident or :heat_vtp, got $problem"))
+  end
+  flux === nothing || add_tag_from_vertex_filter!(labels, "flux", model, flux)
+  add_tag_from_vertex_filter!(labels, "sink", model, sink)
+  bc = BoundaryConditions(BoundaryCondition("sink", 0.0))
+  Ω = Triangulation(model)
+  dq = flux === nothing ? Measure(Ω, 2) : Measure(BoundaryTriangulation(model; tags = "flux"), 2)
+  checks = (("sink", Measure(BoundaryTriangulation(model; tags = "sink"), 2), wsink),
+            (flux === nothing ? () : (("flux", dq, wflux),))...)
+  for (name, dΓ, w) in checks
+    abs(sum(∫(1.0)dΓ) - w) <= 1e-9 * w ||
+      throw(ArgumentError("heat_geometry: the $name of $problem on $(nx)×$(ny) is $(sum(∫(1.0)dΓ)) wide, not $w"))
+  end
+  (; model, Ω, bc, dq, q, source = flux === nothing ? :domain : :boundary, kmin, vf, L = (1.0, 1.0), n = (nx, ny))
+end
+
+"""
+    build_heat(; problem, design, nx, ny, Emin = nothing, design_kwargs...)
+
+A heat conduction benchmark: the geometry and load of `heat_geometry(problem, nx, ny)`, steady conduction with the
+conductivity of the block of design variables `design_block(model, design; Emin, design_kwargs...)` (its `E` is the
+conductivity; `Emin` is the conductivity of the void, or of the second conductor, by default the `kmin` of the
+problem) and the thermal compliance `J = ∫ q T` (self-adjoint). Built without optimising; returns the keys common to
+every `build_*`, the geometry, `kind`, `design`, `vscale`, `Emin`, and `jdens` (the objective of a design given by one
+density per cell, SIMP p = 3: the `xPhys` of the reference code of the volume-to-point problem).
+"""
+function build_heat(; problem, design, nx, ny, Emin = nothing, design_kwargs...)
+  g = heat_geometry(problem, nx, ny)
+  (; model, Ω, bc, dq, q, vf) = g
+  kmin = something(Emin, g.kmin)
+  (; z, θ, dΩ, E, dE, Vol, vscale) = design_block(model, design; vf, Emin = kmin, design_kwargs...)
+  V = TestFESpace(Ω, ReferenceFE(lagrangian, Float64, 1), bc; conformity = :H1)
+  U = TrialFESpace(V, bc, 1.0)
+  a = (u, v) -> ∫((E ∘ θ.χ) * (∇(u) ⋅ ∇(v)))dΩ
+  l = v -> ∫(q * v)dq
+  S = StateOperator(StaticLinearModel(l, a, U, V, bc; ls = LUSolver(), backend = :compiled), θ;
+        adjoint = AdjointProblem(sensitivity = (u, p) -> (δ -> ∫((dE ∘ θ.χ) * (∇(u) ⋅ ∇(p)) * δ)dΩ)))
+  C = Functional((u, θ) -> ∫(q * u)dq, S; dJdu = SelfAdjoint(), scale = 1.0)
+  prob = Optimization(z; objective = C, constraints = (volume = Vol,))
+  V0 = design_space(model, 0)
+  dΩ2, dΩ4 = Measure(Ω, 2), Measure(Ω, 4)
+  hcell = g.L ./ g.n
+  cells = () -> (functional_value(Vol, prob.ctx); collect(assemble_vector(v -> ∫(θ.χ * v)dΩ4, V0)) ./ prod(hcell))
+  form = (Eh, u, v) -> ∫(Eh * (∇(u) ⋅ ∇(v)))dΩ2
+  jbin = binary_evaluator(form, l, U, V, V0; Emin = kmin)
+  jdens = density_evaluator(form, l, U, V, V0; Emin = kmin)
+  (; g..., problem = prob, C, Vol, z, θ, dΩ, cells, jbin, jdens, monitors = (grey = Grey(θ, dΩ),), hcell, kind = problem,
+     design, vscale, Emin = kmin, dofs = num_free_dofs(U))
+end
 
 """
     BENCH_METHODS
@@ -541,14 +735,28 @@ const BENCH_METHODS = (
 "the entry of `BENCH_METHODS` whose name starts with `name`"
 bench_method(name) = only(m for m in BENCH_METHODS if startswith(m[1], name))
 
-"""
-    bench_case(problem, entry; nx, ny, rmin, Emin = 1e-3)
+const COMPLIANCE_PROBLEMS = (:mbb, :cantilever, :kim2020)
+const MECHANISM_PROBLEMS = (:inverter,)
+const HEAT_PROBLEMS = (:heat_flux, :heat_trident, :heat_vtp)
 
-`build_compliance` for an entry `(name, design, method)` of `BENCH_METHODS`: the filter radius `rmin` goes only to
-the density designs (the other blocks have no filter).
 """
-bench_case(problem, entry; nx, ny, rmin, Emin = 1e-3) =
-  build_compliance(; problem, nx, ny, Emin, entry[2]..., (entry[2].design === :density ? (; rmin) : (;))...)
+    bench_case(problem, entry; nx, ny, rmin, Emin = nothing, kwargs...)
+
+The problem `problem` built for an entry `(name, design, method)` of `BENCH_METHODS` (or of a list written like it):
+`build_compliance` for `:mbb`, `:cantilever` and `:kim2020`, `build_mechanism` for `:inverter`, `build_heat` for
+`:heat_flux`, `:heat_trident` and `:heat_vtp`. The filter radius `rmin` goes only to the density designs (the other
+blocks have no filter); `Emin` (the void, or the second conductor of a heat problem), when given, replaces the default
+of the builder; other keywords go to the builder (`cellmean`, `init`, the springs `kin`, `kout`, …).
+"""
+function bench_case(problem, entry; nx, ny, rmin, Emin = nothing, kwargs...)
+  kw = (; nx, ny, entry[2]..., (entry[2].design === :density ? (; rmin) : (;))...,
+        (Emin === nothing ? (;) : (; Emin))..., kwargs...)
+  problem in COMPLIANCE_PROBLEMS && return build_compliance(; problem, kw...)
+  problem in MECHANISM_PROBLEMS && return build_mechanism(; problem, kw...)
+  problem in HEAT_PROBLEMS && return build_heat(; problem, kw...)
+  throw(ArgumentError("bench_case: unknown problem $problem; the problems are " *
+                      join((COMPLIANCE_PROBLEMS..., MECHANISM_PROBLEMS..., HEAT_PROBLEMS...), ", ")))
+end
 
 """
     mesh_comparison(runs, vf; min_area)
