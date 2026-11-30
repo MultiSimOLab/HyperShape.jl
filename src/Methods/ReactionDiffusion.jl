@@ -297,6 +297,68 @@ _τ(opt::RDStep, ℓ2) = opt.κgiven ? _value(opt.τ) / ℓ2 : _value(opt.τ)
 # the coefficient of the diffusion in the operator, κ = τ ℓ²: κ as given (no round trip through τ), or τ ℓ²
 _coef(opt::RDStep, ℓ2) = opt.κgiven ? _value(opt.τ) : _value(opt.τ) * ℓ2
 
+# The limit cycle of the step with the linear reaction. Too long a Δt for the problem makes the nodes whose optimum is
+# not at a bound jump about ±Δt (C g has mean 1: the step does not shorten near the optimum) and the design comes back
+# every 2 or 3 iterations. After each accepted iteration the meter keeps, over a ring of _CYCLE_WINDOW iterations,
+# ‖z_k − z_{k−p}‖∞ and Σᵢ mᵢ (z_k − z_{k−p})ᵢ² for p = 1, 2, 3; the design comes back every p iterations when, summed
+# over the window, the change over p iterations is at most _CYCLE_RATIO of the change over one, in the L∞ or in the
+# L2 measure (the minimum of the two: L∞ alone misses cycles spread over the design, L2 alone a few hinges that cycle
+# while the rest drifts), and the mean largest change is above _CYCLE_FLOOR (ub − lb). Progress, fast or slow, gives
+# ratios near 2 and 3. Not detected: periods other than 2 and 3, irregular or intermittent oscillations. The
+# constants only decide whether `solve!` reports the cycle at maxiter (internal, like _OC_CLIPPED).
+const _CYCLE_WINDOW = 10
+const _CYCLE_RATIO = 0.3
+const _CYCLE_FLOOR = 1e-3
+
+mutable struct _CycleMeter
+  z1::Vector{Float64}           # the last three accepted designs (rotated, not copied)
+  z2::Vector{Float64}
+  z3::Vector{Float64}
+  e::Matrix{Float64}            # 3 × _CYCLE_WINDOW: ‖z_k − z_{k−p}‖∞
+  q::Matrix{Float64}            # 3 × _CYCLE_WINDOW: Σ m (z_k − z_{k−p})²
+  n::Int                        # accepted iterations recorded since the last reset
+end
+_CycleMeter(n::Integer) = _CycleMeter(zeros(n), zeros(n), zeros(n), zeros(3, _CYCLE_WINDOW), zeros(3, _CYCLE_WINDOW), 0)
+
+_cycle_linf(a, b) = maximum(Broadcast.instantiate(Broadcast.broadcasted((x, y) -> abs(x - y), a, b)))
+_cycle_l2(a, b, m) = sum(Broadcast.instantiate(Broadcast.broadcasted((x, y, w) -> w * abs2(x - y), a, b, m)))
+
+# records the accepted design z (no allocation)
+function _cycle_record!(c::_CycleMeter, z, m)
+  c.n += 1
+  j = mod1(c.n, _CYCLE_WINDOW)
+  @inbounds begin
+    c.e[1, j] = c.n > 1 ? _cycle_linf(z, c.z1) : NaN
+    c.q[1, j] = c.n > 1 ? _cycle_l2(z, c.z1, m) : NaN
+    c.e[2, j] = c.n > 2 ? _cycle_linf(z, c.z2) : NaN
+    c.q[2, j] = c.n > 2 ? _cycle_l2(z, c.z2, m) : NaN
+    c.e[3, j] = c.n > 3 ? _cycle_linf(z, c.z3) : NaN
+    c.q[3, j] = c.n > 3 ? _cycle_l2(z, c.z3, m) : NaN
+  end
+  t = c.z3
+  c.z3 = c.z2
+  c.z2 = c.z1
+  c.z1 = t
+  copyto!(c.z1, z)
+  c
+end
+
+# (period, ratio, change): the design comes back every `period` (2 or 3) iterations over the window, with `change` the
+# mean ‖Δz‖∞ per iteration; nothing when the window is not full, the change is at the floor or the design does not
+# come back (no allocation)
+function _limit_cycle(c::_CycleMeter, width)
+  c.n >= _CYCLE_WINDOW + 3 || return nothing
+  e1 = sum(view(c.e, 1, :))
+  q1 = sum(view(c.q, 1, :))
+  e1 > _CYCLE_WINDOW * _CYCLE_FLOOR * width || return nothing
+  period, ratio = 0, Inf
+  for p in 2:3
+    r = min(sum(view(c.e, p, :)) / e1, sqrt(sum(view(c.q, p, :)) / q1))
+    r < ratio && ((period, ratio) = (p, r))
+  end
+  ratio <= _CYCLE_RATIO ? (period = period, ratio = ratio, change = e1 / _CYCLE_WINDOW) : nothing
+end
+
 mutable struct RDState{NS,C,MT,MM,ME}
   m::Vector{Float64}            # lumped mass (free rows)
   K::MT                         # diffusion matrix (free × free)
@@ -355,6 +417,7 @@ mutable struct RDState{NS,C,MT,MM,ME}
   pin::Vector{Int}              # their indices in z
   pinned::Vector{Bool}          # mask over z (empty without pins)
   mp::Vector{Float64}           # the lumped mass with zeros at the pins: the source of φ̌
+  cycle::_CycleMeter            # the limit cycle of the linear reaction (empty with the double well)
 end
 
 # the union of the patterns of the matrices and the diagonal, with zero values
@@ -449,7 +512,7 @@ function Optimizers.init(opt::RDStep, z, oracle)
               _has_interface_map(physical_fields(fo.J)), NaN, _material_meter(fo, z), z, Inf, fo.ctx, 0, 0, 0, 0, NaN, NaN,
               Float64(blk.lb), Float64(blk.ub), dw === nothing ? Float64[] : v(), nsub, nsub,
               false, 0, dw === nothing ? Float64[] : fill(NaN, dw.settle_window), 0, Δtlim, (area / num_cells(Ω))^(1 / d),
-              pin, pinned, mp)
+              pin, pinned, mp, _CycleMeter(dw === nothing ? n : 0))
   if dw === nothing
     if opt.solve === nothing
       s.nfactor += 1
@@ -996,6 +1059,19 @@ function setup_events(opt::_DWStep, s::RDState, first::Bool)
   ev
 end
 
+# the linear reaction records the accepted design for the limit cycle (no events, no allocation)
+iteration_events!(opt::RDStep, s::RDState, k, maxiter, met, f) = (_cycle_record!(s.cycle, s.zref, s.m); nothing)
+
+# a run at maxiter in a limit cycle: the reason and the line of solve!
+function maxiter_note(::RDStep, s::RDState)
+  c = _limit_cycle(s.cycle, s.ub - s.lb)
+  c === nothing && return nothing
+  :limit_cycle, "maxiter in a limit cycle: the design comes back every $(c.period) iterations (change " *
+                @sprintf("%.2e", c.change) * " per iteration over the last $(_CYCLE_WINDOW)); the step is too long for " *
+                "this problem: reduce Δt (now $(_g(s.Δt_nom)), try $(_g(s.Δt_nom / 2)))"
+end
+maxiter_note(::_DWStep, s::RDState) = nothing
+
 # The settling of the double well, after each accepted iteration: with settle, one substep from the iteration where the
 # constraints are met and the relative range of the objective over the window is below its tolerance (no events and
 # no allocation otherwise)
@@ -1281,7 +1357,7 @@ function Optimizers.shrink!(opt::RDStep, s::RDState, factor)
   s
 end
 
-Optimizers.reset!(opt::RDStep, s::RDState) = (s.shrunk = false; s)
+Optimizers.reset!(opt::RDStep, s::RDState) = (s.shrunk = false; s.cycle.n = 0; s)   # the window of the cycle starts again
 Optimizers.reset!(opt::_DWStep, s::RDState) = (s.shrunk = false; _restart_settling!(s))
 Optimizers.objective_changed!(::RDStep, s::RDState) = s
 Optimizers.handles(opt::RDStep, c::ConstraintInfo) =
@@ -1553,7 +1629,9 @@ Optional (each one replaceable, shown in the banner):
 - `Δt`: pseudo-time step (number or `Parameter`); `:auto` (default) is `0.2` when the problem reads the design through
   an interface map and `0.4` otherwise (shown in the banner). With a smaller `Δt` the topology depends on the path: the
   design passes through metastable plateaus and the diffusion keeps merging holes long after it looks converged; halved by `RejectStep` when the forward problem does
-  not converge at the new design, back to its value at the next step.
+  not converge at the new design, back to its value at the next step. The defaults were calibrated on compliance: too
+  long a step for the problem (a mechanism, a heat conductor) ends in a limit cycle, the design coming back every two
+  or three iterations, which `solve!` reports at `maxiter` with a smaller `Δt` to try (the user sets it).
 - `normalize`: [`L1Mean`](@ref)`(c)` (default `c = 1`), [`L2Norm`](@ref)`()`, [`MaxAbs`](@ref)`()`, or a function
   `(g, m, area) -> C` (`g` the derivative, `m` the lumped mass, `area` = `|D|`), for example the normalisation of
   Takezawa et al. (2010) without `|D|`, `(g, m, area) -> 1 / sqrt(sum(g .^ 2 ./ m))` (a reduction over a lazy
