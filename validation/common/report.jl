@@ -43,17 +43,18 @@ _vs(r::NamedTuple) = _vs(r.basis === :J ? r.J : r.J_bin, r.ref)
 
 """
     report_row(case, variant, c; ref = missing, basis = :J, J_bin = missing, volume = :volume, binary = nothing,
-               min_cells = 1, kw...)
+               min_cells = 1, min_area = 0, kw...)
 
 The row of a run of HyperShape: `c` is what the problems of problems.jl return (`result`, `time`, `cells`: the cell
 means of the physical field, `n`, `hcell`, `vf`, `jbin`). The 0/1 design is `binary` (a `Bool` per cell, such as
 `volume_threshold(c.cells, c.vf)`) or, by default, the cells with χ ≥ ½: `J_bin` (computed with `c.jbin` unless
 given), `V_bin`, the perimeter and the holes (with at least `min_cells` cells) are those of it; the grey is that of
-the cell means. `V` is read from the constraint named `volume`, assumed `Volume(…; max_fraction = c.vf)` with its
+the cell means. On a model that is not Cartesian (`c.mesh`, `build_compliance(; model)`), `V_bin`, the grey, the
+perimeter and the holes (of at least the area `min_area`) are weighted by the cell areas (measures.jl). `V` is read from the constraint named `volume`, assumed `Volume(…; max_fraction = c.vf)` with its
 default scale (pass `V` for any other). Keywords override any column; `vs_ref` is computed from the final row.
 """
 function report_row(case, variant, c; ref = missing, basis = :J, J_bin = missing, volume = :volume, binary = nothing,
-                    min_cells = 1, kw...)
+                    min_cells = 1, min_area = 0, kw...)
   r = c.result
   h = r.history
   k = h.n
@@ -61,9 +62,13 @@ function report_row(case, variant, c; ref = missing, basis = :J, J_bin = missing
   Jb = J_bin === missing ? c.jbin(B) : J_bin
   J = r.objective
   fw = sum(view(h.forward, 1:k))
+  m = get(c, :mesh, nothing)                 # the cells of a model that is not Cartesian (measures weighted by area)
   row = (; case, variant, J, J_bin = Jb, ref, basis, vs_ref = missing,
-         V = c.vf * (1 + getproperty(h.constraints, volume)[end]), V_bin = binary_volume(B), grey = grey(c.cells),
-         perimeter = perimeter(B, c.n, c.hcell), holes = interior_holes(reshape(B, c.n); min_cells),
+         V = c.vf * (1 + getproperty(h.constraints, volume)[end]),
+         V_bin = m === nothing ? binary_volume(B) : binary_volume(B, m.area),
+         grey = m === nothing ? grey(c.cells) : grey(c.cells, m.area),
+         perimeter = m === nothing ? perimeter(B, c.n, c.hcell) : perimeter(B, m),
+         holes = m === nothing ? interior_holes(reshape(B, c.n); min_cells) : interior_holes(B, m; min_area),
          iterations = r.iterations, status = r.status, reason = r.reason, forward = fw,
          adjoint = sum(view(h.adjoint, 1:k)), filter = sum(view(h.filter, 1:k)), step = sum(view(h.step_solves, 1:k)), time = c.time,
          time_per_forward = c.time / fw)

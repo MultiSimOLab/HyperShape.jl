@@ -419,9 +419,12 @@ end
 
 """
     compliance_geometry(problem, nx, ny)
+    compliance_geometry(problem, model)
 
 The geometry, supports and load of a compliance benchmark (E = 1 in the solid), with the load and the supports spread
-over widths that are physical (the same on every mesh, a multiple of the cell size: checked):
+over widths that are physical (the same on every mesh, a multiple of the cell size: checked), on the Cartesian mesh of
+`nx × ny` cells or on a 2D `model` of the domain with any cells (unstructured triangles: it needs vertices at the ends
+of the load and of the supports; the tags are set by coordinates, once per model):
 - `:mbb`: half MBB beam (0, 3)×(0, 1), plane stress, ν = 0.3, symmetry u₁ = 0 on x = 0, roller u₂ = 0 on the bottom for
   x ≥ 3 − 0.075, a total force (0, −1) spread over the top for x ≤ 0.075; volume fraction 0.5.
 - `:cantilever`: (0, 2)×(0, 1), plane stress, ν = 0.3, clamped on x = 0, a unit traction (0, −1) on x = 2 for
@@ -431,40 +434,61 @@ over widths that are physical (the same on every mesh, a multiple of the cell si
   x ≥ 3 − 3/160, a traction (0, −1) on the top for x ≤ 3/160 (their 1e4 with E₀ = 2e11: their compliance is this one
   times f²/E₀ = 5e-4); volume fraction 0.45.
 Returns the model, the triangulation, the boundary conditions, the load measure and traction, the Lamé constants, the
-volume fraction, the size of the domain and the width of the load.
+volume fraction, the size of the domain, the width of the load and the mesh `n` (`nothing` on a model).
 """
-function compliance_geometry(problem, nx, ny)
+function compliance_geometry(problem, nx::Integer, ny::Integer)
+  L = _compliance_size(problem)
+  model = L == (3.0, 1.0) ? CartesianDiscreteModel((0, 3, 0, 1), (nx, ny)) : CartesianDiscreteModel((0, 2, 0, 1), (nx, ny))
+  merge(_compliance_geometry(problem, model, "$(nx)×$(ny)"), (; n = (nx, ny)))
+end
+function compliance_geometry(problem, model::DiscreteModel)
+  L = _compliance_size(problem)
+  X = Gridap.Geometry.get_vertex_coordinates(get_grid_topology(model))
+  box = (extrema(x -> x[1], X)..., extrema(x -> x[2], X)...)
+  all(abs.(box .- (0, L[1], 0, L[2])) .<= 1e-9) ||
+    throw(ArgumentError("compliance_geometry: the model of $problem must cover (0, $(L[1])) × (0, $(L[2])), it covers $box"))
+  merge(_compliance_geometry(problem, model, "a mesh of $(num_cells(model)) cells"), (; n = nothing))
+end
+
+function _compliance_size(problem)
+  problem in (:mbb, :kim2020) && return (3.0, 1.0)
+  problem === :cantilever && return (2.0, 1.0)
+  throw(ArgumentError("compliance_geometry: problem must be :mbb, :cantilever or :kim2020, got $problem"))
+end
+
+# tag the vertices (and the faces between them) of the model that satisfy each predicate, unless the model has the tag
+# (a model of Gmsh is built once and used by several problems; Gridap cannot merge a tag twice)
+function _tag_once!(model, tags)
+  labels = get_face_labeling(model)
+  for (name, f) in tags
+    name in labels.tag_to_name || add_tag_from_vertex_filter!(labels, name, model, f)
+  end
+end
+
+function _compliance_geometry(problem, model, mesh)
+  L = _compliance_size(problem)
   if problem === :mbb || problem === :kim2020
-    L = (3.0, 1.0)
     w = problem === :mbb ? 0.075 : 3 / 160
     ν, vf, plane = problem === :mbb ? (0.3, 0.5, :stress) : (0.33, 0.45, :strain)
-    model = CartesianDiscreteModel((0, 3, 0, 1), (nx, ny))
-    labels = get_face_labeling(model)
-    add_tag_from_vertex_filter!(labels, "load", model, x -> x[2] > 1 - 1e-9 && x[1] < w + 1e-9)
-    add_tag_from_vertex_filter!(labels, "roller", model, x -> x[2] < 1e-9 && x[1] > 3 - w - 1e-9)
-    add_tag_from_vertex_filter!(labels, "sym", model, x -> x[1] < 1e-9)
+    _tag_once!(model, ("load" => (x -> x[2] > 1 - 1e-9 && x[1] < w + 1e-9),
+                       "roller" => (x -> x[2] < 1e-9 && x[1] > 3 - w - 1e-9), "sym" => (x -> x[1] < 1e-9)))
     bc = BoundaryConditions(BoundaryCondition("sym", VectorValue(0.0, 0.0); mask = (true, false)),
                             BoundaryCondition("roller", VectorValue(0.0, 0.0); mask = (false, true)))
     t = VectorValue(0.0, problem === :mbb ? -1 / w : -1.0)
-  elseif problem === :cantilever
-    L, w, ν, vf, plane = (2.0, 1.0), 0.2, 0.3, 0.5, :stress
-    model = CartesianDiscreteModel((0, 2, 0, 1), (nx, ny))
-    labels = get_face_labeling(model)
-    add_tag_from_vertex_filter!(labels, "clamp", model, x -> x[1] < 1e-9)
-    add_tag_from_vertex_filter!(labels, "load", model, x -> x[1] > 2 - 1e-9 && abs(x[2] - 0.5) <= 0.1 + 1e-9)
+  else
+    w, ν, vf, plane = 0.2, 0.3, 0.5, :stress
+    _tag_once!(model, ("clamp" => (x -> x[1] < 1e-9), "load" => (x -> x[1] > 2 - 1e-9 && abs(x[2] - 0.5) <= 0.1 + 1e-9)))
     bc = BoundaryConditions(BoundaryCondition("clamp", VectorValue(0.0, 0.0)))
     t = VectorValue(0.0, -1.0)
-  else
-    throw(ArgumentError("compliance_geometry: problem must be :mbb, :cantilever or :kim2020, got $problem"))
   end
   Ω = Triangulation(model)
   dΓ = Measure(BoundaryTriangulation(model; tags = "load"), 2)
   # a load on a width that is not a multiple of the cell size would act on a different width (or on none)
   abs(sum(∫(1.0)dΓ) - w) <= 1e-9 * w ||
-    throw(ArgumentError("compliance_geometry: the load of $problem on $(nx)×$(ny) acts on $(sum(∫(1.0)dΓ)), not on $w"))
+    throw(ArgumentError("compliance_geometry: the load of $problem on $mesh acts on $(sum(∫(1.0)dΓ)), not on $w"))
   λ = plane === :stress ? ν / (1 - ν^2) : ν / ((1 + ν) * (1 - 2ν))
   μ = 1 / (2(1 + ν))
-  (; model, Ω, bc, dΓ, t, λ, μ, vf, L, w, n = (nx, ny))
+  (; model, Ω, bc, dΓ, t, λ, μ, vf, L, w)
 end
 
 """
@@ -522,18 +546,23 @@ end
 
 """
     build_compliance(; problem, design, nx, ny, Emin = 1e-3, design_kwargs...)
+    build_compliance(; problem, design, model, Emin = 1e-3, design_kwargs...)
 
-A compliance benchmark: the geometry, supports and load of `compliance_geometry(problem, nx, ny)`, plane elasticity
-with `E = 1` in the solid, and the block of design variables `design_block(model, design; Emin, design_kwargs...)`
-(`order`, `rmin`, `init`, `volume_scale`), built without optimising (`run_case(b, method)` optimises it). Returns the
-keys common to every `build_*` (`problem`, `C`, `Vol`, `z`, `θ`, `dΩ`, `cells()`: the cell means of the physical
-field at the current design, `jbin`: `J_bin` of a design given by its cells, measures.jl, `monitors`: the grey of the
-physical field, `n`, `hcell`, `vf`, `dofs`) and the geometry, `kind`, `design` and `vscale`.
+A compliance benchmark: the geometry, supports and load of `compliance_geometry(problem, nx, ny)` (a Cartesian mesh)
+or `compliance_geometry(problem, model)` (a 2D model of the domain with any cells), plane elasticity with `E = 1` in
+the solid, and the block of design variables `design_block(model, design; Emin, design_kwargs...)` (`order`, `rmin`,
+`init`, `volume_scale`), built without optimising (`run_case(b, method)` optimises it). Returns the keys common to
+every `build_*` (`problem`, `C`, `Vol`, `z`, `θ`, `dΩ`, `cells()`: the cell means of the physical field at the current
+design, `jbin`: `J_bin` of a design given by its cells, measures.jl, `monitors`: the grey of the physical field, `n`,
+`hcell`, `vf`, `dofs`) and the geometry, `kind`, `design` and `vscale`. On a `model`, `n` and `hcell` are `nothing`
+and `mesh` holds its cells (`MeshCells`: areas and neighbours, for the measures weighted by area).
 """
-function build_compliance(; problem, design, nx, ny, Emin = 1e-3, design_kwargs...)
-  g = compliance_geometry(problem, nx, ny)
-  (; model, Ω, bc, dΓ, t, λ, μ, vf) = g
-  (; z, θ, dΩ, E, dE, Vol, vscale) = design_block(model, design; vf, Emin, design_kwargs...)
+function build_compliance(; problem, design, nx = nothing, ny = nothing, model = nothing, Emin = 1e-3, design_kwargs...)
+  (model === nothing) == (nx !== nothing && ny !== nothing) ||
+    throw(ArgumentError("build_compliance: give either nx and ny (a Cartesian mesh) or a model"))
+  g = model === nothing ? compliance_geometry(problem, nx, ny) : compliance_geometry(problem, model)
+  (; Ω, bc, dΓ, t, λ, μ, vf) = g
+  (; z, θ, dΩ, E, dE, Vol, vscale) = design_block(g.model, design; vf, Emin, design_kwargs...)
   σ = e -> λ * tr(e) * one(e) + 2μ * e
   V = TestFESpace(Ω, ReferenceFE(lagrangian, VectorValue{2,Float64}, 1), bc; conformity = :H1)
   U = TrialFESpace(V, bc, 1.0)
@@ -543,14 +572,17 @@ function build_compliance(; problem, design, nx, ny, Emin = 1e-3, design_kwargs.
         adjoint = AdjointProblem(sensitivity = (u, q) -> (δ -> ∫((dE ∘ θ.χ) * (ε(q) ⊙ (σ ∘ ε(u))) * δ)dΩ)))
   C = Functional((u, θ) -> ∫(t ⋅ u)dΓ, S; dJdu = SelfAdjoint(), scale = 1.0)
   prob = Optimization(z; objective = C, constraints = (volume = Vol,))
-  V0 = design_space(model, 0)
+  V0 = design_space(g.model, 0)
   dΩ2, dΩ4 = Measure(Ω, 2), Measure(Ω, 4)
-  hcell = g.L ./ g.n
+  # the cell areas: one number on a Cartesian mesh (as before), the area of each cell on a model
+  hcell = model === nothing ? g.L ./ g.n : nothing
+  mesh = model === nothing ? nothing : MeshCells(g.model)
+  area = model === nothing ? prod(hcell) : mesh.area
   # the cell means of the physical field at the current design (the volume refreshes the fields: public API)
-  cells = () -> (functional_value(Vol, prob.ctx); collect(assemble_vector(v -> ∫(θ.χ * v)dΩ4, V0)) ./ prod(hcell))
+  cells = () -> (functional_value(Vol, prob.ctx); collect(assemble_vector(v -> ∫(θ.χ * v)dΩ4, V0)) ./ area)
   jbin = binary_evaluator((Eh, u, v) -> ∫(Eh * (ε(v) ⊙ (σ ∘ ε(u))))dΩ2, l, U, V, V0; Emin)
   (; g..., problem = prob, C, Vol, z, θ, dΩ, cells, jbin, monitors = (grey = Grey(θ, dΩ),), hcell, kind = problem,
-     design, vscale, dofs = num_free_dofs(U))
+     design, vscale, dofs = num_free_dofs(U), (model === nothing ? (;) : (; mesh))...)
 end
 
 "the volume fraction that the constraint of a run of `build_compliance`, `build_mechanism` or `build_heat` sees (any scale of the volume)"
@@ -750,15 +782,20 @@ const HEAT_PROBLEMS = (:heat_flux, :heat_trident, :heat_vtp)
 
 """
     bench_case(problem, entry; nx, ny, rmin, Emin = nothing, kwargs...)
+    bench_case(problem, entry; model, rmin, Emin = nothing, kwargs...)
 
-The problem `problem` built for an entry `(name, design, method)` of `BENCH_METHODS` (or of a list written like it):
+The problem `problem` built for an entry `(name, design, method)` of `BENCH_METHODS` (or of a list written like it),
+on the Cartesian mesh `nx × ny` or on a 2D `model` of the domain with any cells (compliance problems only):
 `build_compliance` for `:mbb`, `:cantilever` and `:kim2020`, `build_mechanism` for `:inverter`, `build_heat` for
 `:heat_flux`, `:heat_trident` and `:heat_vtp`. The filter radius `rmin` goes only to the density designs (the other
 blocks have no filter); `Emin` (the void, or the second conductor of a heat problem), when given, replaces the default
 of the builder; other keywords go to the builder (`cellmean`, `init`, the springs `kin`, `kout`, …).
 """
-function bench_case(problem, entry; nx, ny, rmin, Emin = nothing, kwargs...)
-  kw = (; nx, ny, entry[2]..., (entry[2].design === :density ? (; rmin) : (;))...,
+function bench_case(problem, entry; nx = nothing, ny = nothing, model = nothing, rmin, Emin = nothing, kwargs...)
+  model === nothing || problem in COMPLIANCE_PROBLEMS ||
+    throw(ArgumentError("bench_case: a model (a mesh that is not Cartesian) only for the compliance problems, not $problem"))
+  mesh = model === nothing ? (; nx, ny) : (; model)
+  kw = (; mesh..., entry[2]..., (entry[2].design === :density ? (; rmin) : (;))...,
         (Emin === nothing ? (;) : (; Emin))..., kwargs...)
   problem in COMPLIANCE_PROBLEMS && return build_compliance(; problem, kw...)
   problem in MECHANISM_PROBLEMS && return build_mechanism(; problem, kw...)
@@ -768,22 +805,35 @@ function bench_case(problem, entry; nx, ny, rmin, Emin = nothing, kwargs...)
 end
 
 """
-    mesh_comparison(runs, vf; min_area)
+    mesh_comparison(runs, vf; min_area, parents = nothing)
 
 The designs of a mesh study (`runs`: the runs of `build_compliance` on nested meshes, coarse to fine, each a refinement
-by 2 of the previous one) compared on the finest mesh: each design is read as 0/1 keeping the volume
-(`volume_threshold`), prolonged exactly to the finest mesh (`prolong`) and evaluated there. Returns, per run, the 0/1
-design, `J_bin` on its own mesh and on the finest one, the fraction of cells of the finest mesh whose phase differs
-from the finest design and the interior holes of at least the physical area `min_area`.
+of the previous one) compared on the finest mesh: each design is read as 0/1 keeping the volume (`volume_threshold`),
+prolonged exactly to the finest mesh (`prolong`) and evaluated there. On Cartesian meshes each one refines the
+previous one by 2; on models of any cells (`build_compliance(; model)`), `parents[k]` gives the cell of the mesh `k`
+that contains each cell of the mesh `k + 1` (`Gridap.Adaptivity.refine`), and the measures are weighted by the cell
+areas. Returns, per run, the 0/1 design, `J_bin` on its own mesh and on the finest one, the fraction of the finest
+mesh (cells, or area) whose phase differs from the finest design and the interior holes of at least the physical area
+`min_area`.
 """
-function mesh_comparison(runs, vf; min_area)
+function mesh_comparison(runs, vf; min_area, parents = nothing)
   fine = runs[end]
   m = length(runs)
+  if parents === nothing
+    return map(enumerate(runs)) do (k, c)
+      B = reshape(volume_threshold(c.cells, vf), c.n)
+      Bf = prolong(B, 2^(m - k))
+      (; B, J_own = c.jbin(vec(B)), J_fine = fine.jbin(vec(Bf)),
+         phase_change = phase_change(Bf, volume_threshold(fine.cells, vf)),
+         holes = interior_holes(B; min_cells = min_hole_cells(min_area, c.hcell)))
+    end
+  end
+  length(parents) == m - 1 || throw(ArgumentError("mesh_comparison: $(m - 1) maps of parents for $m runs, got $(length(parents))"))
+  Bfine = volume_threshold(fine.cells, vf, fine.mesh.area)
   map(enumerate(runs)) do (k, c)
-    B = reshape(volume_threshold(c.cells, vf), c.n)
-    Bf = prolong(B, 2^(m - k))
-    (; B, J_own = c.jbin(vec(B)), J_fine = fine.jbin(vec(Bf)),
-       phase_change = phase_change(Bf, volume_threshold(fine.cells, vf)),
-       holes = interior_holes(B; min_cells = min_hole_cells(min_area, c.hcell)))
+    B = volume_threshold(c.cells, vf, c.mesh.area)
+    Bf = foldl(prolong, parents[k:end]; init = B)
+    (; B, J_own = c.jbin(B), J_fine = fine.jbin(Bf), phase_change = phase_change(Bf, Bfine, fine.mesh.area),
+       holes = interior_holes(B, c.mesh; min_area))
   end
 end

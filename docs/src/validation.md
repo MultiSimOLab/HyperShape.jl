@@ -7,7 +7,7 @@ also writes the fixed report table of its runs (`J_bin`, volumes, grey, perimete
 the meaning of their columns and the rule for comparing methods are on the [Benchmarks](benchmarks.md) page. The MBB beam
 with every method and the first stage of Kim et al. (2020) are discussed on the page of the
 [compliance benchmarks](benchmarks/compliance.md), the mesh study with physical parameters on the
-[mesh study](benchmarks/mesh_study.md), the force inverter on [compliant mechanisms](benchmarks/mechanisms.md) and
+[mesh study](benchmarks/mesh_study.md), the MBB beam on [unstructured meshes](benchmarks/unstructured.md), the force inverter on [compliant mechanisms](benchmarks/mechanisms.md) and
 the heat conduction cases on [heat conduction](benchmarks/heat.md); the last section of this page records how the setups of the
 inverter and of the heat cases were chosen.
 

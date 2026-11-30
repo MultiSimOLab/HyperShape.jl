@@ -23,6 +23,26 @@ function _svg_runs!(io, x0, ytop, str, cell)
   end
 end
 
+# the same runs as one path (`compact` grids): integer coordinates when the cell is an integer
+function _svg_runs_path!(io, x0, ytop, str, cell)
+  NX, NY = size(str)
+  f(v) = isinteger(v) ? string(Int(v)) : @sprintf("%.2f", v)
+  print(io, "<path fill=\"black\" d=\"")
+  for j in 1:NY
+    y = ytop + (NY - j) * cell
+    i = 1
+    while i <= NX
+      str[i, j] || (i += 1; continue)
+      i0 = i
+      while i <= NX && str[i, j]
+        i += 1
+      end
+      print(io, "M", f(x0 + (i0 - 1) * cell), " ", f(y), "h", f((i - i0) * cell), "v", f(cell + 0.5), "h", f(-(i - i0) * cell), "z")
+    end
+  end
+  println(io, "\"/>")
+end
+
 """
     design_figure(path; designs, curves, vlines = (), ylabel, xlabel, note = "", xmax = 200,
                   xticks = (1, 50, 100, 150, 200), ystep = 50, cell = 4, stack = false, yfrom = 1, legend_top = false,
@@ -95,15 +115,17 @@ function design_figure(path; designs, curves, vlines = (), ylabel, xlabel, note 
 end
 
 """
-    design_grid(path; designs, ncol = length(designs), note = "", gap = 20)
+    design_grid(path; designs, ncol = length(designs), note = "", gap = 20, compact = false)
 
 Writes an SVG with the 0/1 designs of `designs` in a grid of `ncol` columns, row by row: tuples
 `(str, (title1, title2), cell)`, `str[i, j]` true where cell `(i, j)` is solid (`i` along x, `j` along y from the
 bottom), drawn with `cell` pixels per cell (so that designs on different meshes have the same physical size). The
 title of the reference says so (first in a comparison of methods, last in a mesh study). `note` is a line under the
-grid, or a vector of lines (a long note is split so that it is not cut at the width of the figure).
+grid, or a vector of lines (a long note is split so that it is not cut at the width of the figure). With
+`compact = true` the solid runs of each design are one SVG path instead of one rectangle per run (the same picture in
+about a third of the bytes, for grids of fine designs).
 """
-function design_grid(path; designs, ncol = length(designs), note = "", gap = 20)
+function design_grid(path; designs, ncol = length(designs), note = "", gap = 20, compact = false)
   nrow = cld(length(designs), ncol)
   pw(d) = size(d[1], 1) * d[3]
   ph(d) = size(d[1], 2) * d[3]
@@ -122,7 +144,7 @@ function design_grid(path; designs, ncol = length(designs), note = "", gap = 20)
     NX, NY = size(str)
     println(io, """<text x="$x0" y="$(y0 + 13)">$(title[1])</text><text x="$x0" y="$(y0 + 29)">$(title[2])</text>""")
     println(io, """<rect x="$x0" y="$(y0 + 38)" width="$(NX * cell)" height="$(NY * cell)" fill="none" stroke="#999"/>""")
-    _svg_runs!(io, x0, y0 + 38, str, cell)
+    compact ? _svg_runs_path!(io, x0, y0 + 38, str, cell) : _svg_runs!(io, x0, y0 + 38, str, cell)
   end
   for (k, line) in enumerate(lines)
     println(io, """<text x="$gap" y="$(H - 10 - 16 * (length(lines) - k))" font-size="11">$line</text>""")
@@ -138,3 +160,43 @@ The whole design of a half-domain with symmetry about its bottom side (`B[i, j]`
 mirror image below it and `B` above, a design of twice the height (for the figures of the force inverter).
 """
 mirror_y(B::AbstractMatrix) = hcat(reverse(B; dims = 2), B)
+
+"""
+    mesh_figure(path; meshes, window, scale = 400, gap = 20, note = "")
+
+Writes an SVG with the edges of the cells of each mesh of `meshes` (pairs `(m, title)`, `m` a `MeshCells`) inside
+`window = (x0, x1, y0, y1)` (domain units), side by side, `scale` pixels per unit of length: a view of the meshes
+(the whole of a fine mesh would be several MB). An edge is drawn when one of its ends is inside the window.
+"""
+function mesh_figure(path; meshes, window, scale = 400, gap = 20, note = "")
+  x0, x1, y0, y1 = window
+  pw, ph = (x1 - x0) * scale, (y1 - y0) * scale
+  n = length(meshes)
+  W, H = n * pw + (n + 1) * gap, ph + 40 + 2gap + (isempty(note) ? 0 : 16)
+  inside(p) = x0 - 1e-12 <= p[1] <= x1 + 1e-12 && y0 - 1e-12 <= p[2] <= y1 + 1e-12
+  io = IOBuffer()
+  println(io, """<svg xmlns="http://www.w3.org/2000/svg" width="$(round(Int, W))" height="$(round(Int, H))" font-family="sans-serif" font-size="13">""")
+  println(io, """<rect width="100%" height="100%" fill="white"/>""")
+  for (k, (m, title)) in enumerate(meshes)
+    ox, oy = gap + (k - 1) * (pw + gap), gap + 40
+    println(io, """<text x="$ox" y="$(gap + 13)">$(title[1])</text><text x="$ox" y="$(gap + 29)">$(title[2])</text>""")
+    println(io, """<svg x="$ox" y="$oy" width="$pw" height="$ph" viewBox="0 0 $pw $ph">""")
+    seen = Set{Tuple{Int,Int}}()
+    d = IOBuffer()
+    P(p) = @sprintf("%.0f %.0f", (p[1] - x0) * scale, (y1 - p[2]) * scale)
+    for ts in m.tris
+      # the edges of the cell: those of its triangles that only one of them has (not the diagonal of a quadrilateral)
+      es = [minmax(a, b) for t in ts for (a, b) in ((t[1], t[2]), (t[2], t[3]), (t[3], t[1]))]
+      for e in es
+        (count(==(e), es) == 1 && !(e in seen) && (inside(m.X[e[1]]) || inside(m.X[e[2]]))) || continue
+        push!(seen, e)
+        print(d, "M", P(m.X[e[1]]), "L", P(m.X[e[2]]))
+      end
+    end
+    println(io, """<path d="$(String(take!(d)))" fill="none" stroke="black" stroke-width="0.6"/></svg>""")
+    println(io, """<rect x="$ox" y="$oy" width="$pw" height="$ph" fill="none" stroke="#999"/>""")
+  end
+  isempty(note) || println(io, """<text x="$gap" y="$(H - 8)" font-size="11">$note</text>""")
+  println(io, "</svg>")
+  write(path, take!(io))
+end
