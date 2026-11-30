@@ -131,9 +131,12 @@ design_grid(fig; ncol = 2, gap = 40, designs = [begin
      (name * (k == k0 ? " (reference)" : role === :informative ? " (informative)" : ""),
       @sprintf("J = %.3f, J_bin = %.3f (%+.2f %%), %d it.", r.J, r.J_bin, 100 * r.vs_ref, r.iterations)), 2)
   end for k in order],
-  note = "Force inverter $(NX)×$(NY) (upper half, mirrored), k_in = k_out = 0.1, rmin = $RMIN, τ = $TAU, Δt = $DT for reaction–diffusion; designs read as 0/1 keeping the volume 0.3; J_bin relative to the reference")
+  note = ["Force inverter $(NX)×$(NY) (upper half, mirrored), k_in = k_out = 0.1, rmin = $RMIN, τ = $TAU,",
+          "Δt = $DT for reaction–diffusion; designs read as 0/1 keeping the volume 0.3;",
+          "J_bin relative to the reference (density SiMPL, P0)"])
 fig2 = joinpath(OUTDIR, "inverter_mesh.svg")
 design_grid(fig2; designs = mdesigns, ncol = length(MESHES), gap = 60,
-            note = "Force inverter on 80×40, 160×80 and 320×160 (mirrored), the same physical parameters; J_bin of each design on 320×160 relative to the design on 320×160 (the reference); informative")
+            note = ["Force inverter on 80×40, 160×80 and 320×160 (mirrored), the same physical parameters; informative;",
+                    "J_bin of each design on 320×160 relative to the design on 320×160 (the reference)"])
 println("figures: ", fig, ", ", fig2)
 finish(ok, "J_bin within 5 % of density SiMPL P0 for the rows with the rule, converged, volume 0.3 ± 1e-3, J < 0; OC with move 0.1 fails as documented")

@@ -153,16 +153,19 @@ end
 The reference of `data/vtp` (the volume-to-point problem on `n × n` cells solved by the reference driver in Octave,
 the formulation of the row "P0, cell mean, OC as top88"): the history `J` (the objective of the design before the
 update of each iteration), its iterations, the final physical design `xPhys` as cell values in Gridap's order (x
-fastest, y upwards) and the filter radius `rmin` of the run. See `data/vtp/README.md`.
+fastest, y upwards), the filter radius `rmin` of the run and `Jfinal`, the J of the final design printed by the
+driver (the history ends with the J before the last update). See `data/vtp/README.md`.
 """
 function vtp_reference(n)
+  haskey(VTP_REFERENCE, n) ||
+    throw(ArgumentError("vtp_reference: data/vtp has the meshes $(join(sort!(collect(keys(VTP_REFERENCE))), ", ")), not $n"))
   dir = joinpath(@__DIR__, "..", "data", "vtp")
   rows = [parse.(Float64, split(l, ",")) for l in readlines(joinpath(dir, "vtp_$(n)x$(n)_hist.csv"))[2:end]]
   x = parse.(Float64, readlines(joinpath(dir, "vtp_$(n)x$(n)_xPhys.csv")))
-  (; J = [r[2] for r in rows], iterations = length(rows), xPhys = x, rmin = VTP_REFERENCE_RMIN[n])
+  (; J = [r[2] for r in rows], iterations = length(rows), xPhys = x, VTP_REFERENCE[n]...)
 end
-"the filter radius of the runs of data/vtp (domain units: 2 cells on 100 × 100 and on 40 × 40)"
-const VTP_REFERENCE_RMIN = Dict(40 => 0.05, 100 => 0.02)
+"the runs of data/vtp: filter radius (domain units, 2 cells) and the J of the final design printed by the driver (README)"
+const VTP_REFERENCE = Dict(40 => (; rmin = 0.05, Jfinal = 3.6577841351), 100 => (; rmin = 0.02, Jfinal = 3.2604216988))
 
 """
     top88_reference(nx, ny)
@@ -556,7 +559,10 @@ volume_fraction(c) = c.vf + c.result.history.constraints.volume[end] * c.vscale 
 # ---------------------------------------------------------------------------------------------------------------------
 # Compliant mechanisms: a unit input force on a port, springs on the input and output ports, and the objective the mean
 # displacement of the output port along a direction (negative: the mechanism inverts the motion). The force inverter
-# today; another mechanism (a gripper) is another geometry of the same builder (another case of mechanism_geometry).
+# today. A gripper (Amstutz and Andrä 2006 on the geometry of Swan) will need more than another case of
+# mechanism_geometry: its notch between the jaws is either not meshed (then `cells()`, `hcell`, the reshapes of the
+# report, `volume_fraction`, `prolong` and the figures, which assume the whole Cartesian grid, need the active cells)
+# or a frozen void zone of the design (which `design_block` does not have); to be decided with the gripper.
 
 """
     mechanism_geometry(problem, nx, ny)
@@ -647,7 +653,9 @@ with the sink and the flux on physical widths (a multiple of the cell size: chec
   for |x − ½| ≤ 0.05, the rest insulated; a second conductor k0 = 1e-2 (contrast 100); volume fraction 0.2. With
   q = 1 on the unit square, J is the mean temperature.
 Returns the model, the triangulation, the boundary conditions, the measure `dq` and the density `q` of the heat load
-(`source`: `:boundary` or `:domain`), the default `kmin`, the volume fraction, the size of the domain and the mesh.
+(`source`: `:boundary` or `:domain`), `Emin` (the conductivity outside the conductor: the void `kmin` of H0 and H3,
+the second conductor `k0` of the volume-to-point problem; the name of the bank for the void, as in `design_block`),
+the volume fraction, the size of the domain and the mesh.
 """
 function heat_geometry(problem, nx, ny)
   T = 1e-9
@@ -680,7 +688,7 @@ function heat_geometry(problem, nx, ny)
     abs(sum(∫(1.0)dΓ) - w) <= 1e-9 * w ||
       throw(ArgumentError("heat_geometry: the $name of $problem on $(nx)×$(ny) is $(sum(∫(1.0)dΓ)) wide, not $w"))
   end
-  (; model, Ω, bc, dq, q, source = flux === nothing ? :domain : :boundary, kmin, vf, L = (1.0, 1.0), n = (nx, ny))
+  (; model, Ω, bc, dq, q, source = flux === nothing ? :domain : :boundary, Emin = kmin, vf, L = (1.0, 1.0), n = (nx, ny))
 end
 
 """
@@ -688,15 +696,16 @@ end
 
 A heat conduction benchmark: the geometry and load of `heat_geometry(problem, nx, ny)`, steady conduction with the
 conductivity of the block of design variables `design_block(model, design; Emin, design_kwargs...)` (its `E` is the
-conductivity; `Emin` is the conductivity of the void, or of the second conductor, by default the `kmin` of the
+conductivity; `Emin` is the conductivity of the void, or of the second conductor, by default the `Emin` of the
 problem) and the thermal compliance `J = ∫ q T` (self-adjoint). Built without optimising; returns the keys common to
-every `build_*`, the geometry, `kind`, `design`, `vscale`, `Emin`, and `jdens` (the objective of a design given by one
+every `build_*`, the geometry (with the `Emin` used), `kind`, `design`, `vscale` and `jdens` (the objective of a design given by one
 density per cell, SIMP p = 3: the `xPhys` of the reference code of the volume-to-point problem).
 """
 function build_heat(; problem, design, nx, ny, Emin = nothing, design_kwargs...)
-  g = heat_geometry(problem, nx, ny)
+  g0 = heat_geometry(problem, nx, ny)
+  g = merge(g0, (; Emin = something(Emin, g0.Emin)))
   (; model, Ω, bc, dq, q, vf) = g
-  kmin = something(Emin, g.kmin)
+  kmin = g.Emin
   (; z, θ, dΩ, E, dE, Vol, vscale) = design_block(model, design; vf, Emin = kmin, design_kwargs...)
   V = TestFESpace(Ω, ReferenceFE(lagrangian, Float64, 1), bc; conformity = :H1)
   U = TrialFESpace(V, bc, 1.0)
@@ -714,7 +723,7 @@ function build_heat(; problem, design, nx, ny, Emin = nothing, design_kwargs...)
   jbin = binary_evaluator(form, l, U, V, V0; Emin = kmin)
   jdens = density_evaluator(form, l, U, V, V0; Emin = kmin)
   (; g..., problem = prob, C, Vol, z, θ, dΩ, cells, jbin, jdens, monitors = (grey = Grey(θ, dΩ),), hcell, kind = problem,
-     design, vscale, Emin = kmin, dofs = num_free_dofs(U))
+     design, vscale, dofs = num_free_dofs(U))
 end
 
 """

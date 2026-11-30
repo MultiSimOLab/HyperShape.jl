@@ -32,8 +32,9 @@ Runs (Octave 9.1, `octave-cli`; signature `vtp_ref(n, volfrac, p, rmin, kmin, w,
 | `vtp_100x100` | `vtp_ref(100, 0.2, 3, 0.02, 1e-2, 0.1, 2000, ·)` | 490 | 3.2604441403 | 3.2604216988 |
 | `vtp_40x40` | `vtp_ref(40, 0.2, 3, 0.05, 1e-2, 0.1, 2000, ·)` | 232 | 3.6578555701 | 3.6577841351 |
 
-The J of the final design is the one the driver printed; evaluated by `build_heat(…).jdens` (Gridap, the same
-elements) it is the same to 1e-10. The 100 × 100 run takes 43 s in Octave, the 40 × 40 run 1.8 s (Apple M5 Max).
+The J of the final design is the one the driver printed (kept in `VTP_REFERENCE`, `validation/common/problems.jl`);
+evaluated by `build_heat(…; cellmean = true).jdens` (Gridap, the same elements) it agrees to 6e-12 (checked to 1e-9 by
+`heat_vtp.jl` and the tests). The 100 × 100 run takes 43 s in Octave, the 40 × 40 run 1.8 s (Apple M5 Max).
 
 Files:
 

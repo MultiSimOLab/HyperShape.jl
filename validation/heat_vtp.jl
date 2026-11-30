@@ -4,14 +4,14 @@
 # (k = 1) is laid out in a poor one (k0 = 1e-2: a second material, contrast 100) to minimise the thermal compliance
 # J = ∫ q T dΩ (with q = 1 on the unit square, the mean temperature); SIMP k = k0 + (1 − k0) ρ³ (densities),
 # k0 + (1 − k0) χ (the level set); Helmholtz filter radius rmin = 0.02 (2 cells), dimensionless diffusion τ = 2e-4;
-# mesh 100 × 100. The optimised layout is a tree. With the contrast 1e3 and the volume 0.4 of the classical heat code
-# of Bendsøe and Sigmund (2003) the branches are thinner than the mesh (grey designs, a level set that does not stop):
-# the contrast 100 and the volume 0.2 give a tree that the mesh resolves.
+# mesh 100 × 100. The optimised layout is a tree; the contrast 100 and the volume 0.2 give a tree that the mesh
+# resolves (with a contrast of 1e3 the branches were thinner than the mesh in the probes that chose the setup, outside
+# the bank: see the Validation page).
 #
 # Rows:
 # - the reference: the design of the reference driver in Octave (data/vtp: P0 elements, one density per cell, the cell
 #   mean of the Helmholtz-filtered density as in top88, SIMP p = 3, OC with move 0.2, stop at max|Δx| ≤ 0.01), its J
-#   evaluated here (the same finite elements: it is Octave's to 1e-8);
+#   evaluated here (the same finite elements: it is the J that the driver printed for that design, checked to 1e-9);
 # - "P0, cell mean, OC as top88": HyperShape with the formulation of the driver (CellMean(dΩ) ∘ HelmholtzFilter,
 #   OC(adapt = nothing), StopCriteria(change_tol = 0.01)): J within 1 % of the reference (the rule against another
 #   code with the same discretisation and formulation), and the iterations within ± 10 %;
@@ -52,7 +52,7 @@ println("Volume-to-point heat conduction, $(N) × $(N), k0 = 1e-2, V = $VF, rmin
 
 # the reference driver in Octave and the case built with its formulation
 REF = vtp_reference(N)
-reference_case(n; rmin) = bench_case(:heat_vtp, (AS_REF, (; design = :density)); nx = n, ny = n, rmin, cellmean = true)
+reference_case(n; rmin) = build_heat(; problem = :heat_vtp, design = :density, nx = n, ny = n, rmin, cellmean = true)
 as_ref_method() = DensityMethod(OC(adapt = nothing))
 const AS_REF_STOP = StopCriteria(change_tol = 0.01)
 projected(n) = (p = TanhProjection(β = 1.0, η = 0.5);
@@ -77,8 +77,8 @@ bref = reference_case(N; rmin = REF.rmin)
 Jref = bref.jdens(REF.xPhys)                          # the final design of the driver, evaluated here
 Bref = volume_threshold(REF.xPhys, VF)
 mc = min_hole_cells(MIN_AREA, bref.hcell)
-@printf("reference driver (Octave): %d iterations, J = %.10g (its final design, here), J before its last update %.10g\n",
-        REF.iterations, Jref, REF.J[end])
+@printf("reference driver (Octave): %d iterations, J of its final design %.10g here, %.10g printed by the driver (%.1e)\n",
+        REF.iterations, Jref, REF.Jfinal, abs(Jref / REF.Jfinal - 1))
 cr = run_case(bref, as_ref_method(); maxiter = 2000, stop = AS_REF_STOP)
 runs = [(entry[1], entry[4], (b = bench_case(:heat_vtp, entry; nx = N, ny = N, rmin = RMIN); run_case(b, entry[3](b, TAU); maxiter = 600)))
         for entry in VTP_METHODS]
@@ -114,9 +114,12 @@ println(join(summary, "\n"))
 # checks
 ok = true
 check(good, what) = (good || println("CHECK FAILED: ", what); global ok &= good)
-check(abs(Jref / REF.J[end] - 1) <= 1e-4, "the design of the driver evaluated here, $(Jref), against its last J $(REF.J[end])")
-check(cr.result.status === :converged && abs(row_as.vs_ref) <= 0.01 && abs(cr.result.iterations / REF.iterations - 1) <= 0.1,
-      "$AS_REF: J $(row_as.J) against $(Jref) ($(row_as.vs_ref)), $(cr.result.iterations) iterations against $(REF.iterations), $(cr.result.status)")
+check(abs(Jref / REF.Jfinal - 1) <= 1e-9, "the design of the driver evaluated here, $(Jref), against the J it printed $(REF.Jfinal)")
+check(cr.result.status === :converged && abs(row_as.vs_ref) <= 0.01 && abs(cr.result.iterations / REF.iterations - 1) <= 0.1 &&
+      abs(row_as.V - VF) <= 1e-3,
+      "$AS_REF: J $(row_as.J) against $(Jref) ($(row_as.vs_ref)), $(cr.result.iterations) iterations against $(REF.iterations), $(cr.result.status), V $(row_as.V)")
+@printf("%s against the driver: J %+.4f %%, %d iterations against %d, %.3f %% of the cells in another phase (both read keeping the volume)\n",
+        AS_REF, 100 * row_as.vs_ref, cr.result.iterations, REF.iterations, 100 * phase_change(volume_threshold(cr.cells, VF), Bref))
 for (k, r) in enumerate(rows_m)
   runs[k][2] === :rule || continue
   check(r.status === :converged && abs(r.V - VF) <= 1e-3 && abs(r.vs_ref) <= 0.05,
@@ -161,15 +164,18 @@ design_grid(fig; ncol = 3, gap = 50, designs = [
     dsg(Bref, "reference driver in Octave (reference)", @sprintf("J = %.4f, J_bin = %.4f, %d it.", Jref, row_ref.J_bin, REF.iterations)),
     dsg(volume_threshold(cr.cells, VF), AS_REF, @sprintf("J = %.4f (%+.3f %%), J_bin = %.4f, %d it.", row_as.J, 100 * row_as.vs_ref,
                                                          row_as.J_bin, row_as.iterations)),
-    dsg(volume_threshold(cproj.cells, VF), "density SiMPL, P0, projection β = 1 → 16 (informative)", @sprintf("J = %.4f, J_bin = %.4f (%+.2f %%), %d it.", row_p.J, row_p.J_bin,
-                                                                         100 * row_p.vs_ref, row_p.iterations)),
     [dsg(volume_threshold(runs[k][3].cells, VF), runs[k][1] * (k == k0 ? " (reference between methods)" :
                                                               runs[k][2] === :informative ? " (informative)" : ""),
          @sprintf("J = %.4f, J_bin = %.4f (%+.2f %%), %d it.", rows_m[k].J, rows_m[k].J_bin, 100 * rows_m[k].vs_ref, rows_m[k].iterations))
-     for k in order]...],
-  note = "Volume-to-point $(N)×$(N), k0 = 1e-2, V = $VF, rmin = $RMIN, τ = $TAU, Δt = $DT for reaction–diffusion; designs read as 0/1 keeping the volume; first row: the driver in Octave and the row that reproduces it (J), then J_bin relative to density SiMPL P0")
+     for k in order]...,
+    dsg(volume_threshold(cproj.cells, VF), "density SiMPL, P0, projection β = 1 → 16 (informative)",
+        @sprintf("J = %.4f, J_bin = %.4f (%+.2f %%), %d it.", row_p.J, row_p.J_bin, 100 * row_p.vs_ref, row_p.iterations))],
+  note = ["Volume-to-point $(N)×$(N), k0 = 1e-2, V = $VF, rmin = $RMIN, τ = $TAU, Δt = $DT for reaction–diffusion; designs read as 0/1 keeping the volume;",
+          "first: the driver in Octave (the reference of the implementation) and the row that reproduces it (J against the driver);",
+          "then J_bin relative to the reference between methods (density SiMPL, P0)"])
 fig2 = joinpath(OUTDIR, "heat_vtp_mesh.svg")
 design_grid(fig2; designs = mdesigns, ncol = length(MESHES), gap = 50,
-            note = "Volume-to-point, density SiMPL P0 on 100², 200² and 400², the same physical parameters; J_bin of each design on 400² relative to the design on 400² (the reference); informative")
+            note = ["Volume-to-point, density SiMPL P0 on 100², 200² and 400², the same physical parameters; informative;",
+                    "J_bin of each design on 400² relative to the design on 400² (the reference)"])
 println("figures: ", fig, ", ", fig2)
 finish(ok, "$AS_REF within 1 % of the driver in Octave (J) and its iterations ± 10 %; density SiMPL P1 and the reaction–diffusion density within 5 % of density SiMPL P0 (J_bin), converged, volume 0.2 ± 1e-3; SiMPL P0 better than the OC of the reference formulation by more than 10 %")

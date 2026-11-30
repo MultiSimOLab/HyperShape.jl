@@ -101,7 +101,7 @@ Writes an SVG with the 0/1 designs of `designs` in a grid of `ncol` columns, row
 `(str, (title1, title2), cell)`, `str[i, j]` true where cell `(i, j)` is solid (`i` along x, `j` along y from the
 bottom), drawn with `cell` pixels per cell (so that designs on different meshes have the same physical size). The
 title of the reference says so (first in a comparison of methods, last in a mesh study). `note` is a line under the
-grid.
+grid, or a vector of lines (a long note is split so that it is not cut at the width of the figure).
 """
 function design_grid(path; designs, ncol = length(designs), note = "", gap = 20)
   nrow = cld(length(designs), ncol)
@@ -110,7 +110,8 @@ function design_grid(path; designs, ncol = length(designs), note = "", gap = 20)
   colw = [maximum(pw(designs[k]) for k in c:ncol:length(designs)) for c in 1:min(ncol, length(designs))]
   rowh = [maximum(ph(designs[k]) for k in (r-1)*ncol+1:min(r * ncol, length(designs))) + 40 for r in 1:nrow]
   W = sum(colw) + (length(colw) + 1) * gap
-  H = sum(rowh) + (nrow + 1) * gap + (isempty(note) ? 0 : 20)
+  lines = note isa AbstractString ? (isempty(note) ? String[] : [note]) : collect(note)
+  H = sum(rowh) + (nrow + 1) * gap + 16 * length(lines) + (isempty(lines) ? 0 : 4)
   io = IOBuffer()
   println(io, """<svg xmlns="http://www.w3.org/2000/svg" width="$W" height="$H" font-family="sans-serif" font-size="13" shape-rendering="crispEdges">""")
   println(io, """<rect width="$W" height="$H" fill="white"/>""")
@@ -123,7 +124,9 @@ function design_grid(path; designs, ncol = length(designs), note = "", gap = 20)
     println(io, """<rect x="$x0" y="$(y0 + 38)" width="$(NX * cell)" height="$(NY * cell)" fill="none" stroke="#999"/>""")
     _svg_runs!(io, x0, y0 + 38, str, cell)
   end
-  isempty(note) || println(io, """<text x="$gap" y="$(H - 10)" font-size="11">$note</text>""")
+  for (k, line) in enumerate(lines)
+    println(io, """<text x="$gap" y="$(H - 10 - 16 * (length(lines) - k))" font-size="11">$line</text>""")
+  end
   println(io, "</svg>")
   write(path, take!(io))
 end

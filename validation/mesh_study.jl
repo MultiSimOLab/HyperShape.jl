@@ -34,7 +34,7 @@ const METHODS = (bench_method("density SiMPL, P0"), bench_method("reaction–dif
 # the documented outcome of the rule (true: met) for each problem and method (2026-11-29, Mac M5 Max, 4 threads):
 # MBB, density SiMPL: J_bin +0.81 % but 4 holes on h/2 against 5 on h/4 (a small hole under the load grows with the
 # mesh: below π(rmin/2)² on h/2, above it on h/4); the level set: J_bin +1.48 % (MBB) and +1.27 % (cantilever)
-# heat H0 (2026-11-30, same machine): both meet it (J_bin +0.35 % and +0.38 % in the design study of the PR)
+# heat H0 (2026-11-30, same machine, this script): both meet it (J_bin +0.35 % and +0.38 %)
 const EXPECTED = Dict((:mbb, "density SiMPL, P0") => false, (:mbb, "reaction–diffusion level set, Ersatz()") => false,
                       (:cantilever, "density SiMPL, P0") => true,
                       (:cantilever, "reaction–diffusion level set, Ersatz()") => false,
