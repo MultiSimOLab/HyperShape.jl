@@ -55,22 +55,22 @@ uniform source with a contrast that the mesh resolves is the volume-to-point cas
 
 The fixed report table:
 
-Apple M5 Max, 4 threads, Julia 1.13.0 · commit da1678b+dirty · 2026-11-30 15:08.
+Apple M5 Max, 4 threads, Julia 1.13.0 · commit 3b98442 · 2026-11-30 17:25.
 
 | case | variant | J | J_bin | ref | vs ref | V | V_bin | grey | perimeter | holes | iterations | solves state/adjoint/filter/step | time (s) | time ÷ state solves (s) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| heat H0 100×100 | density OC, P0 | 0.127918 | 0.11462 | 0.114227 | +0.34 % (J_bin) | 0.4000 | 0.4000 | 0.131 | 4.54 | 0 | 35 (converged, objective_range) | 36/0/71/0 | 1.0 | 0.0271 |
-| heat H0 100×100 | density OC, P1 | 0.128177 | 0.114622 | 0.114227 | +0.35 % (J_bin) | 0.4000 | 0.4000 | 0.133 | 4.54 | 0 | 35 (converged, objective_range) | 36/0/71/0 | 1.0 | 0.0266 |
-| heat H0 100×100 | density SiMPL, P0 (reference) | 0.126796 | 0.114227 | 0.114227 | +0.00 % (J_bin) | 0.4000 | 0.4000 | 0.127 | 4.4 | 0 | 26 (converged, objective_range) | 30/0/56/0 | 0.7 | 0.0244 |
-| heat H0 100×100 | density SiMPL, P1 | 0.127097 | 0.114333 | 0.114227 | +0.09 % (J_bin) | 0.4000 | 0.4000 | 0.130 | 4.38 | 0 | 24 (converged, objective_range) | 43/0/67/0 | 1.0 | 0.0226 |
-| heat H0 100×100 | reaction–diffusion level set, Ersatz() | 0.113232 | 0.114149 | 0.114227 | -0.07 % (J_bin) | 0.4000 | 0.4000 | 0.026 | 4.78 | 0 | 55 (converged, all) | 56/0/0/55 | 1.5 | 0.0276 |
-| heat H0 100×100 | reaction–diffusion density | 0.117582 | 0.113859 | 0.114227 | -0.32 % (J_bin) | 0.4001 | 0.4000 | 0.055 | 4.6 | 0 | 48 (converged, all) | 49/0/0/48 | 1.1 | 0.023 |
-| heat H3 200×200 | density OC, P0 | 1.97315 | 1.80107 | 1.79219 | +0.50 % (J_bin) | 0.4000 | 0.4000 | 0.123 | 4.39 | 0 | 37 (converged, objective_range) | 38/0/75/0 | 2.8 | 0.074 |
-| heat H3 200×200 | density OC, P1 | 1.97455 | 1.80103 | 1.79219 | +0.49 % (J_bin) | 0.4000 | 0.4000 | 0.124 | 4.39 | 0 | 36 (converged, objective_range) | 37/0/73/0 | 3.0 | 0.0799 |
-| heat H3 200×200 | density SiMPL, P0 (reference) | 1.96711 | 1.79219 | 1.79219 | +0.00 % (J_bin) | 0.4000 | 0.4000 | 0.126 | 4.47 | 0 | 28 (converged, objective_range) | 30/0/58/0 | 2.4 | 0.0805 |
-| heat H3 200×200 | density SiMPL, P1 | 1.96723 | 1.79284 | 1.79219 | +0.04 % (J_bin) | 0.4000 | 0.4000 | 0.126 | 4.49 | 0 | 29 (converged, objective_range) | 32/0/61/0 | 2.6 | 0.0826 |
-| heat H3 200×200 | reaction–diffusion level set, Ersatz() | 1.79026 | 1.82373 | 1.79219 | +1.76 % (J_bin) | 0.4001 | 0.4000 | 0.011 | 4.46 | 0 | 51 (converged, all) | 52/0/0/51 | 4.4 | 0.0839 |
-| heat H3 200×200 | reaction–diffusion density | 1.84323 | 1.79178 | 1.79219 | -0.02 % (J_bin) | 0.3999 | 0.4000 | 0.045 | 4.47 | 0 | 34 (converged, all) | 35/0/0/34 | 2.8 | 0.0794 |
+| heat H0 100×100 | density OC, P0 | 0.127918 | 0.11462 | 0.114227 | +0.34 % (J_bin) | 0.4000 | 0.4000 | 0.131 | 4.54 | 0 | 35 (converged, objective_range) | 36/0/71/0 | 1.0 | 0.0283 |
+| heat H0 100×100 | density OC, P1 | 0.128177 | 0.114622 | 0.114227 | +0.35 % (J_bin) | 0.4000 | 0.4000 | 0.133 | 4.54 | 0 | 35 (converged, objective_range) | 36/0/71/0 | 0.9 | 0.0253 |
+| heat H0 100×100 | density SiMPL, P0 (reference) | 0.126796 | 0.114227 | 0.114227 | +0.00 % (J_bin) | 0.4000 | 0.4000 | 0.127 | 4.4 | 0 | 26 (converged, objective_range) | 30/0/56/0 | 0.7 | 0.0234 |
+| heat H0 100×100 | density SiMPL, P1 | 0.127097 | 0.114333 | 0.114227 | +0.09 % (J_bin) | 0.4000 | 0.4000 | 0.130 | 4.38 | 0 | 24 (converged, objective_range) | 43/0/67/0 | 0.9 | 0.0218 |
+| heat H0 100×100 | reaction–diffusion level set, Ersatz() | 0.113232 | 0.114149 | 0.114227 | -0.07 % (J_bin) | 0.4000 | 0.4000 | 0.026 | 4.78 | 0 | 55 (converged, all) | 56/0/0/55 | 1.6 | 0.028 |
+| heat H0 100×100 | reaction–diffusion density | 0.117582 | 0.113859 | 0.114227 | -0.32 % (J_bin) | 0.4001 | 0.4000 | 0.055 | 4.6 | 0 | 48 (converged, all) | 49/0/0/48 | 1.2 | 0.0236 |
+| heat H3 200×200 | density OC, P0 | 1.97315 | 1.80107 | 1.79219 | +0.50 % (J_bin) | 0.4000 | 0.4000 | 0.123 | 4.39 | 0 | 37 (converged, objective_range) | 38/0/75/0 | 2.8 | 0.0734 |
+| heat H3 200×200 | density OC, P1 | 1.97455 | 1.80103 | 1.79219 | +0.49 % (J_bin) | 0.4000 | 0.4000 | 0.124 | 4.39 | 0 | 36 (converged, objective_range) | 37/0/73/0 | 3.0 | 0.0815 |
+| heat H3 200×200 | density SiMPL, P0 (reference) | 1.96711 | 1.79219 | 1.79219 | +0.00 % (J_bin) | 0.4000 | 0.4000 | 0.126 | 4.47 | 0 | 28 (converged, objective_range) | 30/0/58/0 | 2.4 | 0.0813 |
+| heat H3 200×200 | density SiMPL, P1 | 1.96723 | 1.79284 | 1.79219 | +0.04 % (J_bin) | 0.4000 | 0.4000 | 0.126 | 4.49 | 0 | 29 (converged, objective_range) | 32/0/61/0 | 2.3 | 0.0721 |
+| heat H3 200×200 | reaction–diffusion level set, Ersatz() | 1.79026 | 1.82373 | 1.79219 | +1.76 % (J_bin) | 0.4001 | 0.4000 | 0.011 | 4.46 | 0 | 51 (converged, all) | 52/0/0/51 | 4.1 | 0.0792 |
+| heat H3 200×200 | reaction–diffusion density | 1.84323 | 1.79178 | 1.79219 | -0.02 % (J_bin) | 0.3999 | 0.4000 | 0.045 | 4.47 | 0 | 34 (converged, all) | 35/0/0/34 | 2.5 | 0.0718 |
 
 # Volume-to-point heat conduction (Bejan 1997)
 
@@ -137,19 +137,19 @@ and is not required.
 The fixed report table (the first row is the driver; the rows of the mesh study are compared with the design on
 400 × 400 on its own mesh):
 
-Apple M5 Max, 4 threads, Julia 1.13.0 · commit da1678b+dirty · 2026-11-30 16:08.
+Apple M5 Max, 4 threads, Julia 1.13.0 · commit 3b98442 · 2026-11-30 17:29.
 
 | case | variant | J | J_bin | ref | vs ref | V | V_bin | grey | perimeter | holes | iterations | solves state/adjoint/filter/step | time (s) | time ÷ state solves (s) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | volume-to-point 100×100 | reference driver in Octave 9.1 (data/vtp): P0, cell mean, OC move 0.2, change ≤ 0.01 | 3.26042 | 3.10695 | – | – | 0.2000 | 0.2000 | 0.121 | 7.46 | 0 | 490 | – | – | – |
-| volume-to-point 100×100 | P0, cell mean, OC as top88 (against the driver: J, 1 %) | 3.26042 | 3.10693 | 3.26042 | -0.00 % (J) | 0.2000 | 0.2000 | 0.121 | 7.5 | 0 | 491 (converged, change_tol) | 492/0/983/0 | 13.2 | 0.0268 |
-| volume-to-point 100×100 | density OC, P0 (informative) | 3.47243 | 3.39223 | 2.41349 | +40.55 % (J_bin) | 0.2000 | 0.2000 | 0.116 | 7.1 | 0 | 119 (converged, objective_range) | 120/0/239/0 | 3.6 | 0.0298 |
-| volume-to-point 100×100 | density OC, P1 (informative) | 3.34269 | 3.26747 | 2.41349 | +35.38 % (J_bin) | 0.2000 | 0.2000 | 0.120 | 6.98 | 0 | 226 (converged, objective_range) | 227/0/453/0 | 5.7 | 0.0253 |
+| volume-to-point 100×100 | P0, cell mean, OC as top88 (against the driver: J, 1 %) | 3.26042 | 3.10693 | 3.26042 | -0.00 % (J) | 0.2000 | 0.2000 | 0.121 | 7.5 | 0 | 491 (converged, change_tol) | 492/0/983/0 | 12.2 | 0.0249 |
+| volume-to-point 100×100 | density OC, P0 (informative) | 3.47243 | 3.39223 | 2.41349 | +40.55 % (J_bin) | 0.2000 | 0.2000 | 0.116 | 7.1 | 0 | 119 (converged, objective_range) | 120/0/239/0 | 2.9 | 0.0245 |
+| volume-to-point 100×100 | density OC, P1 (informative) | 3.34269 | 3.26747 | 2.41349 | +35.38 % (J_bin) | 0.2000 | 0.2000 | 0.120 | 6.98 | 0 | 226 (converged, objective_range) | 227/0/453/0 | 5.7 | 0.0251 |
 | volume-to-point 100×100 | density SiMPL, P0 (reference between methods) | 2.70264 | 2.41349 | 2.41349 | +0.00 % (J_bin) | 0.2000 | 0.2000 | 0.148 | 9.46 | 0 | 72 (converged, objective_range) | 78/0/150/0 | 1.8 | 0.0229 |
-| volume-to-point 100×100 | density SiMPL, P1 | 2.66183 | 2.40572 | 2.41349 | -0.32 % (J_bin) | 0.2000 | 0.2000 | 0.145 | 8.5 | 0 | 80 (converged, objective_range) | 89/0/169/0 | 2.5 | 0.0281 |
-| volume-to-point 100×100 | reaction–diffusion level set, Ersatz(), Δt = 0.1 (informative) | 2.54728 | 2.76084 | 2.41349 | +14.39 % (J_bin) | 0.2000 | 0.2000 | 0.039 | 6.52 | 0 | 75 (converged, all) | 76/0/0/75 | 2.1 | 0.0279 |
-| volume-to-point 100×100 | reaction–diffusion density, Δt = 0.1 | 2.43797 | 2.32543 | 2.41349 | -3.65 % (J_bin) | 0.2001 | 0.2000 | 0.103 | 8.6 | 0 | 112 (converged, all) | 113/0/0/112 | 2.6 | 0.0232 |
-| volume-to-point 100×100 | density SiMPL, P0, TanhProjection β = 1 → 16 every 40 iterations (informative) | 2.16119 | 2.19147 | 2.41349 | -9.20 % (J_bin) | 0.2000 | 0.2000 | 0.063 | 10.88 | 0 | 175 (converged, objective_range) | 199/0/850/0 | 6.6 | 0.0334 |
+| volume-to-point 100×100 | density SiMPL, P1 | 2.66183 | 2.40572 | 2.41349 | -0.32 % (J_bin) | 0.2000 | 0.2000 | 0.145 | 8.5 | 0 | 80 (converged, objective_range) | 89/0/169/0 | 2.1 | 0.0232 |
+| volume-to-point 100×100 | reaction–diffusion level set, Ersatz(), Δt = 0.1 (informative) | 2.54728 | 2.76084 | 2.41349 | +14.39 % (J_bin) | 0.2000 | 0.2000 | 0.039 | 6.52 | 0 | 75 (converged, all) | 76/0/0/75 | 2.1 | 0.0272 |
+| volume-to-point 100×100 | reaction–diffusion density, Δt = 0.1 | 2.43797 | 2.32543 | 2.41349 | -3.65 % (J_bin) | 0.2001 | 0.2000 | 0.103 | 8.6 | 0 | 112 (converged, all) | 113/0/0/112 | 2.5 | 0.0223 |
+| volume-to-point 100×100 | density SiMPL, P0, TanhProjection β = 1 → 16 every 40 iterations (informative) | 2.16119 | 2.19147 | 2.41349 | -9.20 % (J_bin) | 0.2000 | 0.2000 | 0.063 | 10.88 | 0 | 175 (converged, objective_range) | 199/0/850/0 | 6.5 | 0.0329 |
 | volume-to-point 100×100 (mesh study) | density SiMPL, P0 | 2.70264 | 2.41349 | 2.18248 | +10.58 % (J_bin) | 0.2000 | 0.2000 | 0.148 | 9.46 | 0 | 72 (converged, objective_range) | 78/0/150/0 | 1.8 | 0.0229 |
-| volume-to-point 200×200 (mesh study) | density SiMPL, P0 | 2.55473 | 2.21699 | 2.18248 | +1.58 % (J_bin) | 0.2000 | 0.2000 | 0.142 | 10.32 | 0 | 90 (converged, objective_range) | 98/0/188/0 | 8.1 | 0.083 |
-| volume-to-point 400×400 (mesh study) | density SiMPL, P0 (finest: reference) | 2.5464 | 2.18248 | 2.18248 | +0.00 % (J_bin) | 0.2000 | 0.2000 | 0.143 | 10.73 | 0 | 88 (converged, objective_range) | 94/0/182/0 | 33.2 | 0.353 |
+| volume-to-point 200×200 (mesh study) | density SiMPL, P0 | 2.55473 | 2.21699 | 2.18248 | +1.58 % (J_bin) | 0.2000 | 0.2000 | 0.142 | 10.32 | 0 | 90 (converged, objective_range) | 98/0/188/0 | 7.5 | 0.0764 |
+| volume-to-point 400×400 (mesh study) | density SiMPL, P0 (finest: reference) | 2.5464 | 2.18248 | 2.18248 | +0.00 % (J_bin) | 0.2000 | 0.2000 | 0.143 | 10.73 | 0 | 88 (converged, objective_range) | 94/0/182/0 | 32.0 | 0.34 |

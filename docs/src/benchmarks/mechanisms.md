@@ -59,19 +59,19 @@ mesh. Between methods the rule of 5 % holds on the three meshes.
 The fixed report table (`J_bin`, `V_bin`, perimeter and holes of the design read keeping the volume; the rows of the
 mesh study are compared with the design on 320 × 160 on its own mesh):
 
-Apple M5 Max, 4 threads, Julia 1.13.0 · commit da1678b+dirty · 2026-11-30 16:04.
+Apple M5 Max, 4 threads, Julia 1.13.0 · commit 3b98442 · 2026-11-30 17:22.
 
 | case | variant | J | J_bin | ref | vs ref | V | V_bin | grey | perimeter | holes | iterations | solves state/adjoint/filter/step | time (s) | time ÷ state solves (s) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| inverter 160×80 | density SiMPL, P0 (reference) | -1.16123 | -1.30727 | -1.30727 | +0.00 % (J_bin) | 0.3000 | 0.3000 | 0.140 | 4.213 | 1 | 57 (converged, objective_range) | 76/57/133/0 | 5.6 | 0.0738 |
-| inverter 160×80 | density SiMPL, P1 | -1.15837 | -1.29974 | -1.30727 | -0.58 % (J_bin) | 0.3000 | 0.3000 | 0.144 | 4.269 | 1 | 37 (converged, objective_range) | 43/37/80/0 | 3.3 | 0.0776 |
-| inverter 160×80 | reaction–diffusion level set, Ersatz(), Δt = 0.1 | -1.32525 | -1.32006 | -1.30727 | +0.98 % (J_bin) | 0.3000 | 0.3000 | 0.026 | 4.194 | 1 | 71 (converged, all) | 72/71/0/71 | 5.8 | 0.0807 |
-| inverter 160×80 | reaction–diffusion density, Δt = 0.1 | -1.2853 | -1.33221 | -1.30727 | +1.91 % (J_bin) | 0.3000 | 0.3000 | 0.065 | 4.425 | 1 | 91 (converged, all) | 92/91/0/91 | 6.7 | 0.0725 |
-| inverter 160×80 | density OC, P0, move 0.1, damping 0.3 (informative) | -0.0752973 | -0.0688097 | -1.30727 | -94.74 % (J_bin) | 0.3000 | 0.3000 | 0.158 | 4.644 | 2 | 66 (converged, objective_range) | 67/66/133/0 | 4.9 | 0.0724 |
-| inverter 160×80 | density OC, P0, move 0.05, damping 0.3 (informative) | -1.0732 | -1.2304 | -1.30727 | -5.88 % (J_bin) | 0.3000 | 0.3000 | 0.151 | 4.481 | 1 | 70 (converged, objective_range) | 71/70/141/0 | 5.2 | 0.0731 |
-| inverter 80×40 (mesh study) | density SiMPL, P0 | -1.13638 | -1.28909 | -1.30785 | -1.43 % (J_bin) | 0.3000 | 0.3000 | 0.155 | 4.288 | 1 | 43 (converged, objective_range) | 49/43/92/0 | 1.1 | 0.0235 |
-| inverter 160×80 (mesh study) | density SiMPL, P0 | -1.16123 | -1.30727 | -1.30785 | -0.04 % (J_bin) | 0.3000 | 0.3000 | 0.140 | 4.213 | 1 | 57 (converged, objective_range) | 76/57/133/0 | 5.6 | 0.0738 |
-| inverter 320×160 (mesh study) | density SiMPL, P0 (finest: reference) | -1.15699 | -1.30785 | -1.30785 | +0.00 % (J_bin) | 0.3000 | 0.3000 | 0.140 | 4.406 | 1 | 38 (converged, objective_range) | 62/38/100/0 | 20.1 | 0.324 |
-| inverter 80×40 (mesh study) | reaction–diffusion level set, Ersatz(), Δt = 0.1 | -1.22376 | -1.24497 | -1.29876 | -4.14 % (J_bin) | 0.2999 | 0.3000 | 0.050 | 3.563 | 0 | 88 (converged, all) | 89/88/0/88 | 2.0 | 0.0224 |
-| inverter 160×80 (mesh study) | reaction–diffusion level set, Ersatz(), Δt = 0.1 | -1.32525 | -1.32006 | -1.29876 | +1.64 % (J_bin) | 0.3000 | 0.3000 | 0.026 | 4.194 | 1 | 71 (converged, all) | 72/71/0/71 | 5.8 | 0.0807 |
-| inverter 320×160 (mesh study) | reaction–diffusion level set, Ersatz(), Δt = 0.1 (finest: reference) | -1.32294 | -1.29876 | -1.29876 | +0.00 % (J_bin) | 0.3000 | 0.3000 | 0.014 | 4.353 | 1 | 167 (converged, all) | 168/167/0/167 | 55.3 | 0.329 |
+| inverter 160×80 | density SiMPL, P0 (reference) | -1.16123 | -1.30727 | -1.30727 | +0.00 % (J_bin) | 0.3000 | 0.3000 | 0.140 | 4.213 | 1 | 57 (converged, objective_range) | 76/57/133/0 | 5.7 | 0.0753 |
+| inverter 160×80 | density SiMPL, P1 | -1.15837 | -1.29974 | -1.30727 | -0.58 % (J_bin) | 0.3000 | 0.3000 | 0.144 | 4.269 | 1 | 37 (converged, objective_range) | 43/37/80/0 | 3.3 | 0.077 |
+| inverter 160×80 | reaction–diffusion level set, Ersatz(), Δt = 0.1 | -1.32525 | -1.32006 | -1.30727 | +0.98 % (J_bin) | 0.3000 | 0.3000 | 0.026 | 4.194 | 1 | 71 (converged, all) | 72/71/0/71 | 5.7 | 0.0785 |
+| inverter 160×80 | reaction–diffusion density, Δt = 0.1 | -1.2853 | -1.33221 | -1.30727 | +1.91 % (J_bin) | 0.3000 | 0.3000 | 0.065 | 4.425 | 1 | 91 (converged, all) | 92/91/0/91 | 6.9 | 0.0753 |
+| inverter 160×80 | density OC, P0, move 0.1, damping 0.3 (informative) | -0.0752973 | -0.0688097 | -1.30727 | -94.74 % (J_bin) | 0.3000 | 0.3000 | 0.158 | 4.644 | 2 | 66 (converged, objective_range) | 67/66/133/0 | 5.1 | 0.0754 |
+| inverter 160×80 | density OC, P0, move 0.05, damping 0.3 (informative) | -1.0732 | -1.2304 | -1.30727 | -5.88 % (J_bin) | 0.3000 | 0.3000 | 0.151 | 4.481 | 1 | 70 (converged, objective_range) | 71/70/141/0 | 5.6 | 0.0791 |
+| inverter 80×40 (mesh study) | density SiMPL, P0 | -1.13638 | -1.28909 | -1.30785 | -1.43 % (J_bin) | 0.3000 | 0.3000 | 0.155 | 4.288 | 1 | 43 (converged, objective_range) | 49/43/92/0 | 1.1 | 0.0222 |
+| inverter 160×80 (mesh study) | density SiMPL, P0 | -1.16123 | -1.30727 | -1.30785 | -0.04 % (J_bin) | 0.3000 | 0.3000 | 0.140 | 4.213 | 1 | 57 (converged, objective_range) | 76/57/133/0 | 5.7 | 0.0753 |
+| inverter 320×160 (mesh study) | density SiMPL, P0 (finest: reference) | -1.15699 | -1.30785 | -1.30785 | +0.00 % (J_bin) | 0.3000 | 0.3000 | 0.140 | 4.406 | 1 | 38 (converged, objective_range) | 62/38/100/0 | 18.1 | 0.292 |
+| inverter 80×40 (mesh study) | reaction–diffusion level set, Ersatz(), Δt = 0.1 | -1.22376 | -1.24497 | -1.29876 | -4.14 % (J_bin) | 0.2999 | 0.3000 | 0.050 | 3.563 | 0 | 88 (converged, all) | 89/88/0/88 | 2.0 | 0.0222 |
+| inverter 160×80 (mesh study) | reaction–diffusion level set, Ersatz(), Δt = 0.1 | -1.32525 | -1.32006 | -1.29876 | +1.64 % (J_bin) | 0.3000 | 0.3000 | 0.026 | 4.194 | 1 | 71 (converged, all) | 72/71/0/71 | 5.7 | 0.0785 |
+| inverter 320×160 (mesh study) | reaction–diffusion level set, Ersatz(), Δt = 0.1 (finest: reference) | -1.32294 | -1.29876 | -1.29876 | +0.00 % (J_bin) | 0.3000 | 0.3000 | 0.014 | 4.353 | 1 | 167 (converged, all) | 168/167/0/167 | 53.5 | 0.319 |

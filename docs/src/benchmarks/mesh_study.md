@@ -65,25 +65,25 @@ discretisation error of the state, of the opposite sign, hid most of the differe
 
 The fixed report table (`J_bin` on the own mesh; vs ref against the design on h/4 on its mesh):
 
-Apple M5 Max, 4 threads, Julia 1.13.0 · commit da1678b+dirty · 2026-11-30 15:26
+Apple M5 Max, 4 threads, Julia 1.13.0 · commit 3b98442 · 2026-11-30 17:17.
 
 | case | variant | J | J_bin | ref | vs ref | V | V_bin | grey | perimeter | holes | iterations | solves state/adjoint/filter/step | time (s) | time ÷ state solves (s) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| MBB 120×40 | density SiMPL, P0 | 185.607 | 167.586 | 166.054 | +0.92 % (J_bin) | 0.5000 | 0.5000 | 0.206 | 13.08 | 3 | 37 (converged, objective_range) | 42/0/79/0 | 1.1 | 0.0251 |
-| MBB 240×80 | density SiMPL, P0 | 185.212 | 166.186 | 166.054 | +0.08 % (J_bin) | 0.5000 | 0.5000 | 0.207 | 14.74 | 4 | 43 (converged, objective_range) | 48/0/91/0 | 4.5 | 0.0941 |
-| MBB 480×160 | density SiMPL, P0 (h/4: reference) | 185.444 | 166.054 | 166.054 | +0.00 % (J_bin) | 0.5000 | 0.5000 | 0.206 | 15.06 | 5 | 47 (converged, objective_range) | 57/0/104/0 | 20.6 | 0.361 |
-| MBB 120×40 | reaction–diffusion level set, Ersatz() | 161.394 | 166.523 | 161.804 | +2.92 % (J_bin) | 0.5000 | 0.5000 | 0.070 | 15.48 | 5 | 74 (converged, all) | 75/0/0/74 | 2.2 | 0.0292 |
-| MBB 240×80 | reaction–diffusion level set, Ersatz() | 160.35 | 162.42 | 161.804 | +0.38 % (J_bin) | 0.5000 | 0.5000 | 0.040 | 17.68 | 7 | 67 (converged, all) | 68/0/0/67 | 6.6 | 0.097 |
-| MBB 480×160 | reaction–diffusion level set, Ersatz() (h/4: reference) | 160.934 | 161.804 | 161.804 | +0.00 % (J_bin) | 0.5000 | 0.5000 | 0.020 | 17.71 | 7 | 69 (converged, all) | 70/0/0/69 | 29.2 | 0.417 |
-| cantilever 2×1 100×50 | density SiMPL, P0 | 2.70416 | 2.44319 | 2.41126 | +1.32 % (J_bin) | 0.5000 | 0.5000 | 0.185 | 10.52 | 3 | 34 (converged, objective_range) | 37/0/71/0 | 1.1 | 0.0286 |
-| cantilever 2×1 200×100 | density SiMPL, P0 | 2.68632 | 2.4207 | 2.41126 | +0.39 % (J_bin) | 0.5000 | 0.5000 | 0.173 | 10.56 | 3 | 33 (converged, objective_range) | 36/0/69/0 | 5.0 | 0.138 |
-| cantilever 2×1 400×200 | density SiMPL, P0 (h/4: reference) | 2.68144 | 2.41126 | 2.41126 | +0.00 % (J_bin) | 0.5000 | 0.5000 | 0.170 | 10.56 | 3 | 34 (converged, objective_range) | 37/0/71/0 | 14.3 | 0.388 |
-| cantilever 2×1 100×50 | reaction–diffusion level set, Ersatz() | 2.38004 | 2.43482 | 2.39548 | +1.64 % (J_bin) | 0.5000 | 0.5000 | 0.067 | 12.8 | 6 | 68 (converged, all) | 69/0/0/68 | 2.0 | 0.0296 |
-| cantilever 2×1 200×100 | reaction–diffusion level set, Ersatz() | 2.38044 | 2.40529 | 2.39548 | +0.41 % (J_bin) | 0.4999 | 0.5000 | 0.033 | 12.98 | 6 | 64 (converged, all) | 65/0/0/64 | 6.7 | 0.102 |
-| cantilever 2×1 400×200 | reaction–diffusion level set, Ersatz() (h/4: reference) | 2.38388 | 2.39548 | 2.39548 | +0.00 % (J_bin) | 0.4999 | 0.5000 | 0.016 | 12.76 | 6 | 57 (converged, all) | 58/0/0/57 | 24.6 | 0.424 |
-| heat H0 100×100 | density SiMPL, P0 | 0.126796 | 0.114227 | 0.113694 | +0.47 % (J_bin) | 0.4000 | 0.4000 | 0.127 | 4.4 | 0 | 26 (converged, objective_range) | 30/0/56/0 | 0.7 | 0.0238 |
-| heat H0 200×200 | density SiMPL, P0 | 0.126588 | 0.113886 | 0.113694 | +0.17 % (J_bin) | 0.4000 | 0.4000 | 0.124 | 4.42 | 0 | 26 (converged, objective_range) | 28/0/54/0 | 2.1 | 0.0735 |
-| heat H0 400×400 | density SiMPL, P0 (h/4: reference) | 0.126551 | 0.113694 | 0.113694 | +0.00 % (J_bin) | 0.4000 | 0.4000 | 0.122 | 4.415 | 0 | 27 (converged, objective_range) | 28/0/55/0 | 7.9 | 0.283 |
-| heat H0 100×100 | reaction–diffusion level set, Ersatz() | 0.113232 | 0.114149 | 0.113427 | +0.64 % (J_bin) | 0.4000 | 0.4000 | 0.026 | 4.78 | 0 | 55 (converged, all) | 56/0/0/55 | 1.3 | 0.0231 |
-| heat H0 200×200 | reaction–diffusion level set, Ersatz() | 0.113244 | 0.113652 | 0.113427 | +0.20 % (J_bin) | 0.3999 | 0.4000 | 0.013 | 4.79 | 0 | 57 (converged, all) | 58/0/0/57 | 4.6 | 0.0798 |
-| heat H0 400×400 | reaction–diffusion level set, Ersatz() (h/4: reference) | 0.113217 | 0.113427 | 0.113427 | +0.00 % (J_bin) | 0.4000 | 0.4000 | 0.006 | 4.79 | 0 | 59 (converged, all) | 60/0/0/59 | 17.7 | 0.294 |
+| MBB 120×40 | density SiMPL, P0 | 185.607 | 167.586 | 166.054 | +0.92 % (J_bin) | 0.5000 | 0.5000 | 0.206 | 13.08 | 3 | 37 (converged, objective_range) | 42/0/79/0 | 1.1 | 0.0255 |
+| MBB 240×80 | density SiMPL, P0 | 185.212 | 166.186 | 166.054 | +0.08 % (J_bin) | 0.5000 | 0.5000 | 0.207 | 14.74 | 4 | 43 (converged, objective_range) | 48/0/91/0 | 4.4 | 0.0927 |
+| MBB 480×160 | density SiMPL, P0 (h/4: reference) | 185.444 | 166.054 | 166.054 | +0.00 % (J_bin) | 0.5000 | 0.5000 | 0.206 | 15.06 | 5 | 47 (converged, objective_range) | 57/0/104/0 | 21.6 | 0.378 |
+| MBB 120×40 | reaction–diffusion level set, Ersatz() | 161.394 | 166.523 | 161.804 | +2.92 % (J_bin) | 0.5000 | 0.5000 | 0.070 | 15.48 | 5 | 74 (converged, all) | 75/0/0/74 | 2.2 | 0.0295 |
+| MBB 240×80 | reaction–diffusion level set, Ersatz() | 160.35 | 162.42 | 161.804 | +0.38 % (J_bin) | 0.5000 | 0.5000 | 0.040 | 17.68 | 7 | 67 (converged, all) | 68/0/0/67 | 7.4 | 0.108 |
+| MBB 480×160 | reaction–diffusion level set, Ersatz() (h/4: reference) | 160.934 | 161.804 | 161.804 | +0.00 % (J_bin) | 0.5000 | 0.5000 | 0.020 | 17.71 | 7 | 69 (converged, all) | 70/0/0/69 | 30.8 | 0.441 |
+| cantilever 2×1 100×50 | density SiMPL, P0 | 2.70416 | 2.44319 | 2.41126 | +1.32 % (J_bin) | 0.5000 | 0.5000 | 0.185 | 10.52 | 3 | 34 (converged, objective_range) | 37/0/71/0 | 1.0 | 0.0267 |
+| cantilever 2×1 200×100 | density SiMPL, P0 | 2.68632 | 2.4207 | 2.41126 | +0.39 % (J_bin) | 0.5000 | 0.5000 | 0.173 | 10.56 | 3 | 33 (converged, objective_range) | 36/0/69/0 | 3.2 | 0.0896 |
+| cantilever 2×1 400×200 | density SiMPL, P0 (h/4: reference) | 2.68144 | 2.41126 | 2.41126 | +0.00 % (J_bin) | 0.5000 | 0.5000 | 0.170 | 10.56 | 3 | 34 (converged, objective_range) | 37/0/71/0 | 14.4 | 0.389 |
+| cantilever 2×1 100×50 | reaction–diffusion level set, Ersatz() | 2.38004 | 2.43482 | 2.39548 | +1.64 % (J_bin) | 0.5000 | 0.5000 | 0.067 | 12.8 | 6 | 68 (converged, all) | 69/0/0/68 | 2.0 | 0.029 |
+| cantilever 2×1 200×100 | reaction–diffusion level set, Ersatz() | 2.38044 | 2.40529 | 2.39548 | +0.41 % (J_bin) | 0.4999 | 0.5000 | 0.033 | 12.98 | 6 | 64 (converged, all) | 65/0/0/64 | 7.2 | 0.111 |
+| cantilever 2×1 400×200 | reaction–diffusion level set, Ersatz() (h/4: reference) | 2.38388 | 2.39548 | 2.39548 | +0.00 % (J_bin) | 0.4999 | 0.5000 | 0.016 | 12.76 | 6 | 57 (converged, all) | 58/0/0/57 | 27.0 | 0.465 |
+| heat H0 100×100 | density SiMPL, P0 | 0.126796 | 0.114227 | 0.113694 | +0.47 % (J_bin) | 0.4000 | 0.4000 | 0.127 | 4.4 | 0 | 26 (converged, objective_range) | 30/0/56/0 | 0.7 | 0.024 |
+| heat H0 200×200 | density SiMPL, P0 | 0.126588 | 0.113886 | 0.113694 | +0.17 % (J_bin) | 0.4000 | 0.4000 | 0.124 | 4.42 | 0 | 26 (converged, objective_range) | 28/0/54/0 | 2.4 | 0.0843 |
+| heat H0 400×400 | density SiMPL, P0 (h/4: reference) | 0.126551 | 0.113694 | 0.113694 | +0.00 % (J_bin) | 0.4000 | 0.4000 | 0.122 | 4.415 | 0 | 27 (converged, objective_range) | 28/0/55/0 | 8.3 | 0.296 |
+| heat H0 100×100 | reaction–diffusion level set, Ersatz() | 0.113232 | 0.114149 | 0.113427 | +0.64 % (J_bin) | 0.4000 | 0.4000 | 0.026 | 4.78 | 0 | 55 (converged, all) | 56/0/0/55 | 1.3 | 0.0234 |
+| heat H0 200×200 | reaction–diffusion level set, Ersatz() | 0.113244 | 0.113652 | 0.113427 | +0.20 % (J_bin) | 0.3999 | 0.4000 | 0.013 | 4.79 | 0 | 57 (converged, all) | 58/0/0/57 | 5.5 | 0.0947 |
+| heat H0 400×400 | reaction–diffusion level set, Ersatz() (h/4: reference) | 0.113217 | 0.113427 | 0.113427 | +0.00 % (J_bin) | 0.4000 | 0.4000 | 0.006 | 4.79 | 0 | 59 (converged, all) | 60/0/0/59 | 21.9 | 0.365 |
