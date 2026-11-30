@@ -5,8 +5,11 @@ the physical density, against published values and codes. The scripts are in the
 fast cases run in the test suite. Measured on an Apple M5 Max, Julia 1.13.0, 4 threads, `LUSolver`. Each script
 also writes the fixed report table of its runs (`J_bin`, volumes, grey, perimeter, holes, solves, time); those tables,
 the meaning of their columns and the rule for comparing methods are on the [Benchmarks](benchmarks.md) page. The MBB beam
-with every method, the first stage of Kim et al. (2020) and the mesh study with physical parameters are discussed
-there.
+with every method and the first stage of Kim et al. (2020) are discussed on the page of the
+[compliance benchmarks](benchmarks/compliance.md), the mesh study with physical parameters on the
+[mesh study](benchmarks/mesh_study.md), the force inverter on [compliant mechanisms](benchmarks/mechanisms.md) and
+the heat conduction cases on [heat conduction](benchmarks/heat.md); the last section of this page records how the setups of the
+inverter and of the heat cases were chosen.
 
 ## MBB beam against top88
 
@@ -209,3 +212,40 @@ joint) but fewer holes (5 against 8; 18 % of the elements in a different phase).
 two paths differ (up to 10 % in J around iteration 30, when levelset88 has removed more material than its target),
 and the binary reading of the HyperShape design has a peak at iteration 101 (+9.7 %) that the cut cells of `Ersatz()`
 do not see. levelset88 run on without its stop drifts (J 539 at 129, a jump to 585 near 185).
+
+## How the setups of the inverter and of the heat cases were chosen
+
+Probes on the Mac M5 Max (Julia 1.13, 4 threads, 2026-11-29 and 30; the designs read as 0/1 keeping the volume), with
+scripts outside the repository: the scripts of the bank do not produce these figures. They explain the choices of
+the cases on the Benchmarks pages; except where a bullet says "with the setup of the bank", the setups are not in the
+bank.
+
+- **Inverter, springs.** With k_in = 1 and k_out = 0.01 (an output nearly free) the hinges decide J: density SiMPL
+  and the level set end 9.5 % apart, and the level set opens a hole behind the input port. With 1 / 1 the structure is
+  ten times softer than the springs and J is about −0.018. With 0.1 / 0.1 (top3d) the springs balance the stiffness of
+  the structure (about EA/L ≈ 0.1 for bars of width 0.1): 1.0 % between the two.
+- **Inverter, filter radius.** `rmin` = 0.04 / 0.025 / 0.0125 on 160 × 80: grey 0.21 / 0.14 / 0.09, one / one /
+  three holes; 0.04 is half the width of the hinges and bars and leaves them grey.
+- **Inverter, OC.** move 0.1 and damping 0.3: −95 % (the input port empty in the final design); move 0.05: −4.7 %
+  (−5.9 % with `rmin` = 0.025); move 0.02 and damping 0.2: −2.4 %. Solid pads at the ports (frozen zones) do not
+  change the other methods (±0.6 %) and do not fix OC with move 0.1.
+- **Reaction–diffusion step in the inverter.** The density with the default `Δt = 0.4` ends in a limit cycle of
+  period 2 (J alternating between two values, ‖Δφ‖∞ = 1) and reaches `maxiter`; with 0.2 it stops after 188
+  iterations, with 0.1 after 91. The constant of the normalisation does not remove the cycle (`L1Mean(0.3)`,
+  `L2Norm()`); `MaxAbs()` stops but stays grey (0.27). The level set with its default `Δt = 0.2` stops on 160 × 80
+  (193 iterations) and cycles with period 3 on 320 × 160; with 0.1 it stops on the three meshes.
+- **Heat with a boundary flux.** H0 is the only variant probed in which the four methods agree (0.7 %) and stop
+  early. A sink in the middle of one side with the flux on the whole opposite side, or on three sides, or on five small
+  patches, brings back the fine scale of a uniform source: grey density designs, a level set that does not stop,
+  up to 35 % between methods. H3 (three patches) is the intermediate case kept in the bank. In H3 the level set is
+  +7.1 % above density SiMPL in `J_bin` on 100 × 100 and +1.8 % on 200 × 200 (the mesh of the bank), +0.6 % with
+  kmin = 1e-2 on 100 × 100, and still +7.4 % with τ = 5e-4: the reading of its cut cells in the neck of the sink.
+- **Volume-to-point, contrast and volume.** With k0 = 1e-3: `J` and `J_bin` of the same design 15–40 % apart, the
+  level set does not stop with any Δt, nor the reaction–diffusion density with V ≤ 0.2 (20–60 % between methods). With k0 = 1e-2 and V = 0.4 the
+  branches merge into a fan; with V = 0.1 the reaction–diffusion density needs 448 iterations and ends 7.7 % from
+  SiMPL. With the setup of the bank, the reaction–diffusion density is 3.7 % below density SiMPL P0 on 100², 200² and
+  400² (the designs evaluated on 400²), and the level set does not stop on 200 × 200 (600 iterations, `J_bin` +28.6 %
+  above density SiMPL, measured in the review of the bank; with τ = 5e-5 it stops at +44 %). The mean temperatures of
+  Ikonen et al. (2018, read in the authors' manuscript; a source only in the poor
+  conductor, 400 × 200 finite volumes, settings not complete in the paper) were also tried and discarded as a
+  reference: within +2 % to +36 %, without a trend with the mesh.
