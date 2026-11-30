@@ -11,7 +11,7 @@ and the rule for comparing methods, and collects the tables of the cases that ex
 
 ```
 julia --project=validation -e 'using Pkg; Pkg.instantiate()'
-julia --project=validation -t 4 validation/run_all.jl                    # every case, about 45 min
+julia --project=validation -t 4 validation/run_all.jl                    # every case, about 51 min
 julia --project=validation -t 4 validation/run_all.jl mbb_top88 bridge_takezawa   # some of them
 ```
 
@@ -100,11 +100,14 @@ The cases that exist today, with their rows of the fixed table and their figures
   against Kim et al. (2020); the 3D cantilever; the bridge of Takezawa et al. (2010) and the cantilever with the
   double well; the cantilever of levelset88; the MBB beam with every method.
 - [Mesh study](benchmarks/mesh_study.md): the MBB beam, the cantilever and the heat problem H0 on h, h/2 and h/4.
+- [Unstructured meshes](benchmarks/unstructured.md): the MBB beam of the mesh study on Delaunay triangles of Gmsh and
+  their red refinements, against the Cartesian runs of the same levels.
 - [Compliant mechanisms](benchmarks/mechanisms.md): the force inverter with every method.
 - [Heat conduction](benchmarks/heat.md): a flux on the boundary (H0 of GridapTopOpt and the trident H3) and the
   volume-to-point problem (Bejan 1997) against a reference driver in Octave.
 
 The discussion of each case against its reference is on the [Validation](validation.md) page. The SVG figures of the
 designs beside their reference (`mbb_top88_<mesh>.svg`, `otomori_levelset88.svg`, `mbb_methods.svg`,
-`mbb_kim2020.svg`, `mesh_study_<problem>.svg`, `inverter.svg`, `inverter_mesh.svg`, `heat_flux.svg`,
-`heat_trident.svg`, `heat_vtp.svg`, `heat_vtp_mesh.svg`) are written to the results folder.
+`mbb_kim2020.svg`, `mesh_study_<problem>.svg`, `mbb_unstructured.svg`, `mbb_unstructured_mesh.svg`, `inverter.svg`,
+`inverter_mesh.svg`, `heat_flux.svg`, `heat_trident.svg`, `heat_vtp.svg`, `heat_vtp_mesh.svg`) are written to the
+results folder.
