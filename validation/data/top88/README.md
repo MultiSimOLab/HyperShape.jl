@@ -17,9 +17,11 @@ of Fig. 4, 237.60 and 235.36, are those of the PDE filter of section 4.2, which 
 is compared with them directly, see the Validation page.)
 
 The code was run unmodified. To run it without a display and keep its numbers, the functions it calls for printing
-and plotting (`fprintf`, `colormap`, `imagesc`, `caxis`, `axis`, `drawnow`) are shadowed by the stand-ins of the folder
-`octave/` (code of HyperShape, not derived from top88): `fprintf` keeps the four numbers of each iteration and
-`imagesc` keeps the image `1 − xPhys`. Nothing of the computation is changed.
+and plotting were shadowed by stand-ins placed before it on the path (code of HyperShape's validation, not derived from
+top88, not kept in the repository): `fprintf` called with four numbers appends them (loop, c, vol, change) to a global
+history at full precision and prints nothing, `imagesc(A)` keeps the image `A = 1 − xPhys` in a global variable, and
+`colormap`, `caxis`, `axis` and `drawnow` do nothing. Nothing of the computation is changed. A driver then calls
+`top88(nelx, nely, volfrac, penal, rmin, ft)` and writes the history and `xPhys = 1 − A` as below.
 
 Files:
 
@@ -29,11 +31,6 @@ Files:
   the code in column-major order (row 1 at the top). It is recovered as `1 − (1 − xPhys)` from the image, so its
   values are exact to an absolute 1e-16 (not to 17 relative digits: values near 0 lose their small digits).
 
-To regenerate them with your own copy of `top88.m` (in Octave or MATLAB), from the folder `octave/`:
-
-```
-run_top88('/path/to/folder/of/top88', 60, 20, 0.5, 3, 2.4, 2, '60x20')
-run_top88('/path/to/folder/of/top88', 150, 50, 0.5, 3, 6.0, 2, '150x50')
-```
-
-which writes the four files of this folder.
+To regenerate them: with your own copy of `top88.m` (in Octave or MATLAB) and the stand-ins above first on the path,
+run `top88(60, 20, 0.5, 3, 2.4, 2)` and `top88(150, 50, 0.5, 3, 6.0, 2)` and write each history with `%.17g` and
+`xPhys(:)` (column-major) as described in "Files".
