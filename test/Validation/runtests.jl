@@ -1,7 +1,9 @@
 # Fast validation cases (the long ones are in validation/, outside CI): linear elasticity, the MBB beam of top88
 # (the compliances published in Andreassen et al. 2011 and the design of top88.m run in Octave, validation/data/top88);
 # Taylor tests of elasticity in 2D and 3D; a small 3D cantilever; the helpers of validation/common and run_all.jl; the
-# benchmarks (their helpers, short runs checked by invariants and rules, Kim et al. 2020 against the paper).
+# benchmarks (their helpers, short runs checked by invariants and rules, Kim et al. 2020 against the paper); the force
+# inverter and heat conduction (Taylor tests, short runs, the volume-to-point problem against the reference driver in
+# Octave, validation/data/vtp, and the facts documented on the Benchmarks page).
 using Test
 isdefined(@__MODULE__, :report_row) || include(joinpath(@__DIR__, "..", "..", "validation", "common", "common.jl"))
 isdefined(@__MODULE__, :run_all) || include(joinpath(@__DIR__, "..", "..", "validation", "run_all.jl"))
@@ -182,7 +184,8 @@ isdefined(@__MODULE__, :run_all) || include(joinpath(@__DIR__, "..", "..", "vali
     @test volume_fraction((; vf = 0.5, vscale = 1.5, L = (3.0, 1.0), result = (; history = (; constraints = (; volume = [-0.02]))))) ≈ 0.49
     # every build_* has the same keys
     for c in (b, bl, br, build_mbb(; case = :top88, nx = 12, ny = 4, vf = 0.5, rmin = 1.5, Emin = 1e-9),
-              build_cantilever3d(; n = (4, 2, 2)), build_bridge(; nx = 40), build_cantilever_dw(; nx = 40))
+              build_cantilever3d(; n = (4, 2, 2)), build_bridge(; nx = 40), build_cantilever_dw(; nx = 40),
+              build_mechanism(; design = :levelset, nx = 40, ny = 20), build_heat(; problem = :heat_vtp, design = :levelset, nx = 20, ny = 20))
       @test all(k -> haskey(c, k), KEYS)
       @test length(c.cells()) == prod(c.n)
     end
@@ -218,8 +221,8 @@ isdefined(@__MODULE__, :run_all) || include(joinpath(@__DIR__, "..", "..", "vali
                   ylabel = "J", xlabel = "it", xmax = 3, xticks = (1, 3), ystep = 0.5, legend_below = true, note = "n")
     svg = read(f, String)
     @test occursin(">3.5</text>", svg) && occursin(">one</text>", svg) && count("<polyline", svg) == 1
-    # the three scripts of the benchmarks parse (they run in validation/run_all.jl, outside CI)
-    for script in ("mbb_methods.jl", "mbb_kim2020.jl", "mesh_study.jl")
+    # the scripts of the benchmarks parse (they run in validation/run_all.jl, outside CI)
+    for script in ("mbb_methods.jl", "mbb_kim2020.jl", "mesh_study.jl", "inverter.jl", "heat_flux.jl", "heat_vtp.jl")
       ex = Meta.parseall(read(joinpath(@__DIR__, "..", "..", "validation", script), String))
       @test !any(e -> e isa Expr && e.head in (:error, :incomplete), ex.args)
     end
@@ -262,6 +265,138 @@ isdefined(@__MODULE__, :run_all) || include(joinpath(@__DIR__, "..", "..", "vali
     @test c.result.status === :converged && 100 <= c.result.iterations <= 160
     @test volume_fraction(c) ≈ 0.45 atol = 1e-3
     @test 5e-4 * c.result.objective ≈ 3.49e-5 rtol = 0.05     # table 4 of the paper, in its units (f²/E₀ = 5e-4)
+  end
+
+
+  # The force inverter and heat conduction (inverter.jl, heat_flux.jl, heat_vtp.jl): the builders without optimising,
+  # Taylor tests (the inverter is the first case of the bank whose adjoint is not the state), short runs checked by
+  # invariants and by the rules of the bank, the volume-to-point problem against the reference driver in Octave
+  # (data/vtp, 1 % on J) and the facts documented on the Benchmarks page (a change makes the test fail: update the page).
+  @testset "Benchmark helpers: mechanisms and heat conduction" begin
+    for d in (:density, :levelset, :rd_density)
+      b = build_mechanism(; design = d, nx = 40, ny = 20, (d === :density ? (; rmin = 0.05) : (;))...)
+      @test all(k -> haskey(b, k), KEYS) && b.n == (40, 20) && b.hcell == (0.025, 0.025) && b.vf == 0.3 && b.kind === :inverter
+      @test all(≈(d === :levelset ? 1.0 : 0.3), b.cells())                   # the start: solid level set, uniform density
+      @test b.jbin(trues(800)) > 0 && b.jbin(falses(800)) > 0                # solid or void, the output port follows the force
+    end
+    @test_throws ArgumentError build_mechanism(; design = :levelset, nx = 40, ny = 25)    # ports of 2.5 cells
+    @test_throws ArgumentError mechanism_geometry(:gripper, 40, 20)
+    for p in HEAT_PROBLEMS, d in (:density, :levelset, :rd_density)
+      b = build_heat(; problem = p, design = d, nx = 20, ny = 20, (d === :density ? (; rmin = 0.1) : (;))...)
+      @test all(k -> haskey(b, k), KEYS) && b.kind === p && b.Emin == (p === :heat_vtp ? 1e-2 : 1e-3)
+      @test b.vf == (p === :heat_vtp ? 0.2 : 0.4) && b.source === (p === :heat_vtp ? :domain : :boundary)
+      @test all(≈(d === :levelset ? 1.0 : b.vf), b.cells())
+      @test b.jbin(trues(400)) < b.jbin(falses(400))
+      @test b.jdens(ones(400)) ≈ b.jbin(trues(400)) rtol = 1e-12
+      @test b.jbin(falses(400)) ≈ b.jbin(trues(400)) / b.Emin rtol = 1e-8    # a uniform conductivity: J ∝ 1/k
+    end
+    @test_throws ArgumentError build_heat(; problem = :heat_vtp, design = :levelset, nx = 50, ny = 50)     # the sink is not on nodes
+    @test_throws ArgumentError build_heat(; problem = :heat_flux, design = :levelset, nx = 32, ny = 32)
+    @test_throws ArgumentError build_heat(; problem = :heat_trident, design = :levelset, nx = 30, ny = 30)
+    @test_throws ArgumentError build_heat(; problem = :heat_cube, design = :levelset, nx = 20, ny = 20)
+    @test_throws ArgumentError build_heat(; problem = :heat_vtp, design = :rd_density, nx = 20, ny = 20, cellmean = true)
+    @test_throws ArgumentError build_heat(; problem = :heat_vtp, design = :levelset, nx = 20, ny = 20, projection = TanhProjection(β = 1.0, η = 0.5))
+    # bench_case chooses the builder; Emin and other keywords go to it
+    @test bench_case(:inverter, bench_method("density SiMPL, P0"); nx = 40, ny = 20, rmin = 0.05).kind === :inverter
+    @test bench_case(:heat_vtp, bench_method("reaction–diffusion density"); nx = 20, ny = 20, rmin = 0.1).Emin == 1e-2
+    @test bench_case(:heat_flux, bench_method("density OC, P1"); nx = 20, ny = 20, rmin = 0.1, Emin = 1e-2).Emin == 1e-2
+    @test bench_case(:inverter, bench_method("density SiMPL, P0"); nx = 40, ny = 20, rmin = 0.05, kin = 1.0).kin == 1.0
+    @test_throws ArgumentError bench_case(:gripper, bench_method("density SiMPL, P0"); nx = 40, ny = 20, rmin = 0.05)
+    # binary_evaluator with an objective linear in the state: a bar (0, 2)×(0, 1) clamped at x = 0, unit traction on
+    # x = 2, ν = 0, all solid: the mean displacement of the loaded end is 2, the end displacement times 3 is 6
+    model = CartesianDiscreteModel((0, 2, 0, 1), (4, 2))
+    labels = get_face_labeling(model)
+    add_tag_from_vertex_filter!(labels, "left", model, x -> x[1] < 1e-9)
+    add_tag_from_vertex_filter!(labels, "right", model, x -> x[1] > 2 - 1e-9)
+    dΩ = Measure(Triangulation(model), 2)
+    dΓ = Measure(BoundaryTriangulation(model; tags = "right"), 2)
+    Vu = TestFESpace(model, ReferenceFE(lagrangian, VectorValue{2,Float64}, 1); conformity = :H1, dirichlet_tags = "left")
+    Uu = TrialFESpace(Vu, VectorValue(0.0, 0.0))
+    e1 = VectorValue(1.0, 0.0)
+    jb3 = binary_evaluator((E, u, v) -> ∫(E * (ε(v) ⊙ ε(u)))dΩ, v -> ∫(e1 ⋅ v)dΓ, Uu, Vu, design_space(model, 0); Emin = 1e-3,
+                           objective = u -> ∫(3.0 * (e1 ⋅ u))dΓ)
+    @test jb3(ones(8)) ≈ 6 rtol = 1e-10
+    # the reference of the volume-to-point problem (data/vtp) and the formulation of its driver (cell mean)
+    ref = vtp_reference(40)
+    @test ref.iterations == 232 && length(ref.xPhys) == 1600 && ref.rmin == 0.05 && length(ref.J) == 232
+    @test sum(ref.xPhys) / 1600 ≈ 0.2 atol = 1e-5
+    b = build_heat(; problem = :heat_vtp, design = :density, nx = 40, ny = 40, rmin = ref.rmin, cellmean = true)
+    @test b.jdens(ref.xPhys) ≈ 3.6577841351 rtol = 1e-10     # the J of its final design printed by the driver
+    @test all(≈(0.2), b.cells())
+    # mirror_y: a half-domain completed by symmetry about its bottom side
+    @test mirror_y([true false; false false]) == [false true true false; false false false false]
+  end
+
+  @testset "Taylor tests: the inverter (adjoint not the state) and heat conduction" begin
+    for (d, kw) in ((:density, (; order = 0, rmin = 0.05)), (:density, (; order = 1, rmin = 0.05)), (:rd_density, (;)), (:levelset, (;)))
+      b = build_mechanism(; design = d, nx = 40, ny = 20, kw...)
+      @test check_consistency(b.C, b.Vol; (d === :levelset ? (; h0 = 1e-3) : (;))...).passed
+    end
+    for (p, d, kw) in ((:heat_flux, :density, (; rmin = 0.1)), (:heat_flux, :levelset, (;)),
+                       (:heat_vtp, :density, (; rmin = 0.1)), (:heat_vtp, :density, (; order = 1, rmin = 0.1)),
+                       (:heat_vtp, :density, (; rmin = 0.1, cellmean = true)), (:heat_vtp, :rd_density, (;)))
+      b = build_heat(; problem = p, design = d, nx = 20, ny = 20, kw...)
+      @test check_consistency(b.C, b.Vol; (d === :levelset ? (; h0 = 1e-3) : (;))...).passed
+    end
+  end
+
+  @testset "Force inverter 80×40: the rule between methods, the documented facts" begin
+    run_inv(entry, method) = (b = bench_case(:inverter, entry; nx = 80, ny = 40, rmin = 0.025); run_case(b, method; maxiter = 600))
+    cs = run_inv(bench_method("density SiMPL, P0"), DensityMethod(SiMPL()))
+    cl = run_inv(bench_method("reaction–diffusion level set"), ReactionDiffusion(; τ = 2e-4, Δt = 0.1))
+    cr = run_inv(bench_method("reaction–diffusion density"), ReactionDiffusion(; τ = 2e-4, Δt = 0.1))
+    Jb = Dict(k => c.jbin(volume_threshold(c.cells, 0.3)) for (k, c) in (:s => cs, :l => cl, :r => cr))
+    for c in (cs, cl, cr)
+      @test c.result.status === :converged       # the reaction–diffusion density converges with Δt = 0.1 (a limit cycle with 0.4)
+      @test volume_fraction(c) ≈ 0.3 atol = 1e-3
+      @test c.result.objective < 0               # it inverts the motion
+    end
+    @test Jb[:l] ≈ Jb[:s] rtol = 0.05
+    @test Jb[:r] ≈ Jb[:s] rtol = 0.05
+    # OC with the step of the mechanism codes empties the input port and does not invert (the documented failure)
+    co = run_inv(bench_method("density OC, P0"), DensityMethod(OC(adapt = nothing, move = 0.1, damping = 0.3)))
+    @test co.jbin(volume_threshold(co.cells, 0.3)) > -0.2
+  end
+
+  @testset "Heat H0 40×40: the rule between methods; mesh comparison with 80×80" begin
+    runs = Dict(entry[1] => run_case(b, entry[3](b, 2e-4); maxiter = 500)
+                for entry in (bench_method("density SiMPL, P0"), bench_method("reaction–diffusion level set"),
+                              bench_method("reaction–diffusion density"))
+                for b in (bench_case(:heat_flux, entry; nx = 40, ny = 40, rmin = 0.04),))
+    Jb = Dict(k => c.jbin(volume_threshold(c.cells, 0.4)) for (k, c) in runs)
+    for (name, c) in runs
+      @test c.result.status === :converged
+      @test volume_fraction(c) ≈ 0.4 atol = 1e-3
+      @test Jb[name] ≈ Jb["density SiMPL, P0"] rtol = 0.05
+    end
+    entry = bench_method("density SiMPL, P0")
+    b2 = bench_case(:heat_flux, entry; nx = 80, ny = 80, rmin = 0.04)
+    c2 = run_case(b2, entry[3](b2, 2e-4); maxiter = 500)
+    m = mesh_comparison([runs["density SiMPL, P0"], c2], 0.4; min_area = π * 0.02^2)
+    @test m[1].J_fine ≈ m[2].J_fine rtol = 0.02
+    @test m[1].phase_change < 0.05
+  end
+
+  @testset "Volume-to-point 40×40 against the reference driver in Octave (data/vtp)" begin
+    ref = vtp_reference(40)
+    b = build_heat(; problem = :heat_vtp, design = :density, nx = 40, ny = 40, rmin = ref.rmin, cellmean = true)
+    Jref = b.jdens(ref.xPhys)
+    c = run_case(b, DensityMethod(OC(adapt = nothing)); maxiter = 2000, stop = StopCriteria(change_tol = 0.01))
+    @test c.result.status === :converged
+    @test c.result.objective ≈ Jref rtol = 0.01                               # the rule against another code (1 %)
+    @test abs(c.result.iterations / ref.iterations - 1) <= 0.1
+    # documented: SiMPL finds a better tree than the OC of the reference formulation
+    bs = build_heat(; problem = :heat_vtp, design = :density, nx = 40, ny = 40, rmin = ref.rmin, cellmean = true)
+    cs = run_case(bs, DensityMethod(SiMPL()); maxiter = 600)
+    @test cs.result.status === :converged && cs.result.objective < 0.98 * Jref
+    # the reaction–diffusion density with Δt = 0.1 converges on 60 × 60 (with its default step it does not stop)
+    br = bench_case(:heat_vtp, bench_method("reaction–diffusion density"); nx = 60, ny = 60, rmin = 0.04)
+    cr = run_case(br, ReactionDiffusion(; τ = 2e-4, Δt = 0.1); maxiter = 600)
+    bp = bench_case(:heat_vtp, bench_method("density SiMPL, P0"); nx = 60, ny = 60, rmin = 0.04)
+    cp0 = run_case(bp, DensityMethod(SiMPL()); maxiter = 600)
+    @test cr.result.status === :converged
+    @test volume_fraction(cr) ≈ 0.2 atol = 1e-3
+    @test cr.jbin(volume_threshold(cr.cells, 0.2)) ≈ cp0.jbin(volume_threshold(cp0.cells, 0.2)) rtol = 0.1
   end
 
   @testset "3D cantilever 8×4×4" begin
