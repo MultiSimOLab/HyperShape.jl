@@ -101,7 +101,7 @@ The cases that exist today, with their rows of the fixed table and their figures
   double well; the cantilever of levelset88; the MBB beam with every method.
 - [Mesh study](benchmarks/mesh_study.md): the MBB beam, the cantilever and the heat problem H0 on h, h/2 and h/4.
 - [Unstructured meshes](benchmarks/unstructured.md): the MBB beam of the mesh study on Delaunay triangles of Gmsh and
-  their red refinements, against the Cartesian runs of the same levels.
+  their red refinements beside the Cartesian runs of the same levels (an informative example: a table and figures).
 - [Compliant mechanisms](benchmarks/mechanisms.md): the force inverter with every method.
 - [Heat conduction](benchmarks/heat.md): a flux on the boundary (H0 of GridapTopOpt and the trident H3) and the
   volume-to-point problem (Bejan 1997) against a reference driver in Octave.

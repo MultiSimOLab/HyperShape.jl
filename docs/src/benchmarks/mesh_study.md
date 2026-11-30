@@ -59,12 +59,15 @@ phase between h/2 and h/4: with a fixed τ its members keep moving under refinem
 outcomes are results of the study, recorded in the script, which fails only if one of them changes. **The heat
 problem H0 is the first of the bank where both methods meet the rule**: `J_bin` +0.35 % (density SiMPL) and +0.38 %
 (the level set) between h/2 and h/4, 0.4 % of the cells changing phase, no holes on any mesh: one concentrated heat
-input and two thick arms, no member that the mesh keeps refining. The verdict of the level set against the 1 % depends on the family of meshes: nested families give +1.2–1.5 % (here
-and on [unstructured triangles](unstructured.md), +1.23 % on Delaunay triangles refined uniformly), meshes of Gmsh
-generated anew at each size +0.90 % (the probe of the design of the unstructured benchmark, 2026-11-29, Apple M5 Max,
-4 threads, Julia 1.13): the 1 % lies within the spread between meshes. Evaluated on their
+input and two thick arms, no member that the mesh keeps refining. Evaluated on their
 own meshes, as in the first version of this study, the same designs looked within 0.2–0.6 % of h/4: the
 discretisation error of the state, of the opposite sign, hid most of the difference.
+
+The outcome of the level set against the 1 % depends on the family of meshes: nested families give +1.2–1.5 % between
+h/2 and h/4 (+1.48 % here, +1.23 % on the Delaunay triangles of Gmsh refined uniformly of the
+[unstructured meshes](unstructured.md)), meshes of Gmsh generated anew at each size +0.90 % (a probe made when
+designing the unstructured example, 2026-11-29, Apple M5 Max, 4 threads, Julia 1.13): the 1 % lies within the spread
+between meshes.
 
 The fixed report table (`J_bin` on the own mesh; vs ref against the design on h/4 on its mesh):
 
