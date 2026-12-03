@@ -26,8 +26,9 @@ const CM = HyperFEM.ComputationalModels
     for (h, out) in ((fd, 1.0), (fd0, 0.5), (fv, 0.0))
       e = extend_field(h, Ω; outside = out)
       @test_logs write_fields(w, 0, "e" => e, "op" => 2 * e)                # no warning: fast path, also in an operation
-      node = w.plans.nodes["e"][2]
-      @test node isa _ExtNode && w.plans.nodes["op"][2] isa CM.FieldNode
+      node = CM.plan_field(w, e)
+      @test node isa _ExtNode
+      @test CM.field_key(extend_field(h, Ω; outside = out)) == CM.field_key(e)   # rebuilt each call: plan reused
       v = collect(CM.node_values!(node))
       z = out isa Real && eltype(v) <: VectorValue ? zero(eltype(v)) : out
       @test count(==(z), v) > 0 && count(!=(z), v) > 0
@@ -42,7 +43,7 @@ const CM = HyperFEM.ComputationalModels
     q = compliance_problem()
     Ω = get_triangulation(q.uh)
     dir = mktempdir()
-    post = OptPostProcessor(every = 2, filepath = dir, format = format) do p, ctx
+    post = OptPostProcessor(every = 2, filepath = dir, format = format, async = true) do p, ctx
       write_step(p, Ω, "rho" => q.θ.ρ, "x" => q.x.ρ, "u" => q.uh)
     end
     solve!(q.problem, DensityMethod(OC(); metric = Euclidean()); maxiter = 5, verbose = 0, stop = nothing, post)

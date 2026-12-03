@@ -244,6 +244,10 @@ recorder(calls) = (post, ctx) -> push!(calls, (ctx.iteration, ctx.phase, post.it
           """<DataSet timestep="0.0" group="" part="0" file="w_0.vtu"/>\n<DataSet timestep="2.0" group="" part="0" file="w_2.vtu"/>\n""" *
           """</Collection>\n</VTKFile>\n""")
     @test _pvd_entries(joinpath(dir, "w.pvd"); upto = 1) == [(0.0, "w_0.vtu")]
+    # resume: none kept (the old file is removed), a repeated line kept once
+    @test length(first(_resume_collection(joinpath(dir, "w.pvd"); upto = -1))) == 0 && !isfile(joinpath(dir, "w.pvd"))
+    write(joinpath(dir, "d.pvd"), """<DataSet timestep="0" part="0" file="d_0.vtu"/>\n<DataSet timestep="0" part="0" file="d_0.vtu"/>\n""")
+    @test last(_resume_collection(joinpath(dir, "d.pvd"); upto = 1)) == [(0.0, "d_0.vtu")]
     # a relative filepath is fixed when the post-processor is built: a change of directory does not move the output
     root = mktempdir()
     post = cd(() -> OptPostProcessor((p, ctx) -> nothing; every = 1, filepath = "out"), root)

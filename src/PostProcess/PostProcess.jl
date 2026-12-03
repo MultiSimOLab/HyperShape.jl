@@ -40,7 +40,7 @@ function _pvd_entries(path::AbstractString; upto::Real)
     t = parse(Float64, mt[1])
     t <= upto && push!(es, (t, _unescape(mf[1])))
   end
-  es
+  unique!(es)                      # a repeated line (an edited file) is kept once
 end
 
 _unescape(f) = replace(f, "&lt;" => "<", "&gt;" => ">", "&quot;" => "\"", "&amp;" => "&")
@@ -316,7 +316,8 @@ _outside(v, o) = convert(typeof(v), o)
 # a scalar outside a vector or tensor field: the value of every independent component
 _outside(v::MultiValue, o::Real) = typeof(v)(ntuple(_ -> convert(eltype(v), o), Val(num_indep_components(typeof(v)))))
 
-# cell of Ω → cell of Ωd (0 outside Ωd)
+# cell of Ω → cell of Ωd (0 outside Ωd). HyperFEM's field_cells does the same for a writer; extend_field needs it
+# without one (to build the CellField)
 function _cell_map(Ωd, Ω)
   get_background_model(Ωd) === get_background_model(Ω) ||
     throw(ArgumentError("extend_field: the field and Ω are not on the same background model"))
