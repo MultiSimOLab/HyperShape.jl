@@ -5,7 +5,7 @@ using HyperFEM
 using HyperShape
 using HyperShape.Variables: get_values
 using HyperShape.Operators: num_solves
-using HyperShape.PostProcess: _load
+using HyperShape.PostProcess: _resume_collection, _pvd_entries
 using Test
 
 # times and files of a .pvd
@@ -49,7 +49,7 @@ recorder(calls) = (post, ctx) -> push!(calls, (ctx.iteration, ctx.phase, post.it
         @test all(all(==(out), vals[i]) for i in eachindex(cmap) if cmap[i] == 0)            # exact outside
         @test sum(∫(e)dΩt) ≈ sum(∫(f)dΩd) + out * (sum(∫(1.0)dΩt) - sum(∫(1.0)dΩd)) rtol = 1e-12
         file = joinpath(dir, "e_$(dim)_$(name)_$(num_cells(Ωt))")
-        HyperShape.PostProcess.WriteVTK.vtk_save(createvtk(Ωt, file; cellfields = ["rho" => e]))
+        writevtk(Ωt, file; cellfields = ["rho" => e])
         @test isfile(file * ".vtu")
       end
     end
@@ -60,8 +60,8 @@ recorder(calls) = (post, ctx) -> push!(calls, (ctx.iteration, ctx.phase, post.it
 
   @testset "Names" begin
     @test extend_field === HyperShape.PostProcess.extend_field
-    @test get_pvd === HyperFEM.get_pvd
-    @test all(n -> n in names(HyperShape), (:OptPostProcessor, :write_step, :extend_field, :get_pvd, :FieldWriter, :write_fields))
+    @test get_pvd === HyperFEM.get_pvd && write_step === HyperFEM.write_step   # methods of HyperFEM's functions
+    @test all(n -> n in names(HyperShape), (:OptPostProcessor, :write_step, :extend_field, :get_pvd))
     @test_throws ArgumentError OptPostProcessor(recorder([]); every = 0)
     @test_throws ArgumentError OptPostProcessor(recorder([]); every = 1, name = "")
     q = compliance_problem()
@@ -131,7 +131,7 @@ recorder(calls) = (post, ctx) -> push!(calls, (ctx.iteration, ctx.phase, post.it
     end
     solve!(q.problem, DensityMethod(OC(); metric = Euclidean()); maxiter = 2, verbose = 0, stop = nothing, post = post2)
     ts, fs = pvd_entries(joinpath(dir2, "run.pvd"))
-    @test ts == [0, 0, 0, 2, 2, 2] && fs[1:3] == ["run_0000.vtu", "state_0000.vtu", "mine_0.vtu"]
+    @test ts == [0, 0, 0, 2, 2, 2] && fs[1:3] == ["mine_0.vtu", "run_0000.vtu", "state_0000.vtu"]   # parts of a time by file name
     @test occursin("part=\"2\"", read(joinpath(dir2, "run.pvd"), String))
     @test !isfile(joinpath(dir2, "history.csv"))
   end
@@ -157,7 +157,7 @@ recorder(calls) = (post, ctx) -> push!(calls, (ctx.iteration, ctx.phase, post.it
     solve!(q.problem, DensityMethod(OC(); metric = Euclidean()); maxiter = 10, verbose = 0, stop = nothing, post,
            checkpoint = Checkpoint(filepath = ck, every = 5))
     @test first.(calls) == [0, 3, 6, 9, 10]
-    c = _load(joinpath(dir, "optimization.pvd"); upto = Inf)    # a later entry, as left by a longer run
+    c, _ = _resume_collection(joinpath(dir, "optimization.pvd"); upto = Inf)    # a later entry, as left by a longer run
     c[15] = joinpath(dir, "optimization_0010.vtu")
     empty!(calls)
     q2 = compliance_problem()
@@ -228,7 +228,7 @@ recorder(calls) = (post, ctx) -> push!(calls, (ctx.iteration, ctx.phase, post.it
       vals = e(get_cell_points(dΩ))
       @test all(all(==(z), vals[i]) for i in eachindex(cmap) if cmap[i] == 0)
       file = joinpath(mktempdir(), "v")
-      HyperShape.PostProcess.WriteVTK.vtk_save(createvtk(Ω, file; cellfields = ["f" => e]))
+      writevtk(Ω, file; cellfields = ["f" => e])
       @test isfile(file * ".vtu")
     end
     # names: a path separator, a one-argument driver
@@ -236,15 +236,14 @@ recorder(calls) = (post, ctx) -> push!(calls, (ctx.iteration, ctx.phase, post.it
     @test_throws ArgumentError OptPostProcessor(ctx -> nothing; every = 1)
     # XML characters in file names, a WriteVTK-style line, the same file twice at one time
     dir = mktempdir()
-    c = HyperShape.PostProcess._save(HyperShape.PostProcess.PVDCollection(joinpath(dir, "c.pvd")))
+    c = HyperFEM.ComputationalModels.PVDCollection(joinpath(dir, "c.pvd"))
     c[0] = joinpath(dir, "a&b \"q\" <1>.vtu")
     @test_throws ArgumentError (c[0] = joinpath(dir, "a&b \"q\" <1>.vtu"))
-    @test _load(joinpath(dir, "c.pvd"); upto = Inf).files == ["a&b \"q\" <1>.vtu"]
+    @test _pvd_entries(joinpath(dir, "c.pvd"); upto = Inf) == [(0.0, "a&b \"q\" <1>.vtu")]
     write(joinpath(dir, "w.pvd"), """<?xml version="1.0"?>\n<VTKFile type="Collection">\n<Collection>\n""" *
           """<DataSet timestep="0.0" group="" part="0" file="w_0.vtu"/>\n<DataSet timestep="2.0" group="" part="0" file="w_2.vtu"/>\n""" *
           """</Collection>\n</VTKFile>\n""")
-    w = _load(joinpath(dir, "w.pvd"); upto = 1)
-    @test w.times == [0.0] && w.files == ["w_0.vtu"]
+    @test _pvd_entries(joinpath(dir, "w.pvd"); upto = 1) == [(0.0, "w_0.vtu")]
     # a relative filepath is fixed when the post-processor is built: a change of directory does not move the output
     root = mktempdir()
     post = cd(() -> OptPostProcessor((p, ctx) -> nothing; every = 1, filepath = "out"), root)

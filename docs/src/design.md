@@ -89,7 +89,7 @@ z, x, θ = single_field_design(:ρ, Vρ; bounds = (0.0, 1.0), init = 0.5, frozen
 - `max_fraction` of `Volume` is a fraction of the whole domain, the zones included. `frozen_indicator(x, :ρ)` gives
   the zones as a P0 field (to write them); `check_consistency` checks that θ equals the frozen value there; the banner
   shows the frozen cells of each block, and the checkpoint keeps their number. With a zone, `θ.ρ` is an operation on
-  fields: the fast `FieldWriter` writes it through Gridap's slower path (a warning says so).
+  fields: HyperFEM's fast `FieldWriter` writes it through Gridap's slower path (a warning says so).
 
 **Interface maps** turn a level-set-like field `φ` (`φ ≥ 0` solid; the variable of reaction–diffusion) into the
 material, as one more map of the chain `x → θ`; the weak forms integrate the design region with the measure that
@@ -712,16 +712,16 @@ post = OptPostProcessor(every = 10, filepath = "results/mbb") do post, ctx
 end
 ```
 
-- `write_step` writes with a `HyperShape.FieldWriter` (public, not exported, as it is meant to move to HyperFEM), one
-  per name, built at the first call and closed when `solve!` returns,
+- `write_step` (a method of HyperFEM's `write_step`) writes with HyperFEM's `FieldWriter`, one per name, built at the first call and closed when `solve!` returns,
   fails or is interrupted. The mesh is built once and is continuous (one point per vertex of the grid, not one per
   cell and vertex as `createvtk`); the values come straight from the degrees of freedom: P0 as cell data, P1/Q1 as
-  point data, pointwise operations on them and on constants (`θ.ρ`, `E ∘ θ.ρ`, `1 - ρ`) and `extend_field`. Other
+  point data, pointwise operations on them and on constants (`θ.ρ`, `E ∘ θ.ρ`, `1 - ρ`) and `extend_field` (through
+  HyperFEM's extension point for fields). Other
   fields (gradients, discontinuous spaces) are evaluated by Gridap at the vertices, with a warning.
 - `format = :vtu` (default, any ParaView, a `.pvd` collection; each file carries the mesh) or `:vtkhdf` (one HDF5
   file with every iteration and the mesh written once; `using HDF5`; ParaView ≥ 5.12; the same fields at every
-  iteration). `precision = Float32` halves the values; `async` (default with more than
-  one thread) writes in another task, so the loop only waits for a copy of the values.
+  iteration). `precision = Float32` halves the values; `async = true` (default `false`, as in HyperFEM)
+  writes in another task, so the loop only waits for a copy of the values.
 - `createvtk` stays available: `get_pvd(post)[ctx.iteration] = createvtk(Ω, file; cellfields = …)`.
 - The `.pvd` collection (iteration as time) is written again after every entry, so ParaView can open it during the
   run and it stays valid after an interruption; a resumed run keeps the entries up to its checkpoint (VTKHDF files
@@ -739,8 +739,8 @@ consecutive steps; VTU sizes include the mesh):
 | VTKHDF, Float32 | 0.57 ms, 0.22 MB | 0.97 ms, 2.2 MB | 2.4 ms, 8.7 MB |
 | loop blocked with `async` (VTKHDF, Float32) | 0.05 ms | 0.40 ms | 1.5 ms |
 
-The first step builds the mesh and the maps (about 1 s at 64³). Planned: PVTU and VTKHDF with MPI, XDMF, GPU, quadratic
-cells, and moving the writers to HyperFEM (HyperFEM issue #257).
+The first step builds the mesh and the maps (about 1 s at 64³). These figures were measured with HyperShape's own
+writer, now in HyperFEM (issue #257). Planned there: PVTU and VTKHDF with MPI, XDMF, GPU, quadratic cells.
 
 ## Defaults and how to replace them
 
@@ -763,7 +763,7 @@ A default never removes generality: everything it sets can be replaced from the 
 | continued objects `TanhProjection` (β), `OC` (move) | `Continuation` | any `Parameter` read by the user's forms or maps |
 | monitor `Grey` | `solve!(…; monitors)` | any object with `monitor_value(m)` |
 | `initial = true`, `history = true`, `name = "optimization"` | `OptPostProcessor` | the keyword of the same name |
-| `format = :vtu`, `precision = Float64`, `compress = false`, `async = Threads.nthreads() > 1` | `OptPostProcessor` (writers of `write_step`) | the keyword of the same name; `write_step(post, w::HyperShape.FieldWriter, …)` with a writer of your own; or `createvtk` in the driver |
+| `format = :vtu`, `precision = Float64`, `compress = false`, `async = false` | `OptPostProcessor` (writers of `write_step`) | the keyword of the same name; `write_step(post, w::FieldWriter, …)` (HyperFEM's writer) with a writer of your own; or `createvtk` in the driver |
 
 The solver is always the one of the user's model. For example, with PETSc (GridapPETSc) build the model with
 `ls = PETScLinearSolver()`; the default `solve` then calls it. Any other solve (a preconditioner rebuilt only every few

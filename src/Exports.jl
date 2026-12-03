@@ -97,8 +97,6 @@ end
 @_public Methods metric_weights
 @_public Optimizers Optimizer
 @_public Optimizers StepInfo
-@_public PostProcess FieldWriter
-@_public PostProcess write_fields
 @_public Functionals AbstractFunctional
 @_public Optimizers MultiplierUpdate
 @_public Optimizers end_iteration!

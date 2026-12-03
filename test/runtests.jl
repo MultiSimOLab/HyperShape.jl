@@ -26,9 +26,7 @@ const DIRS = GROUP == "all" ? (GROUPS["core"]..., GROUPS["methods"]..., GROUPS["
                          :MaxAbs, :DoubleWell, :StateOperator, :Functional, :solve!, :hole_seed)
                 @test name in names(HyperShape)
             end
-            for name in (:FieldWriter, :write_fields)          # public, not exported (to move to HyperFEM)
-                @test Base.ispublic(HyperShape, name) && !Base.isexported(HyperShape, name)
-            end
+            @test !(:FieldWriter in names(HyperShape)) && !(:write_fields in names(HyperShape))   # HyperFEM's writer
         end
     end
 
