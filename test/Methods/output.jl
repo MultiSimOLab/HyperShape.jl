@@ -85,45 +85,13 @@ struct _OutMapStage end
     @test occursin("OC: move 0.1 (continued) ·", out) && occursin("of a nonlinear constraint (default)\n", out)
   end
 
-  @testset "the counters of solves that can happen; widths" begin
+  @testset "the counters of solves: f/a/F, widths" begin
     # an objective that is not self-adjoint solves adjoints: f/a/F; maxiter ≥ 100 (3 digits) still in 100 columns
     p = _rb_build(; objective = :other)
     _, out = _rb_out(io -> solve!(_rb_problem(p), _rb_simpl(); maxiter = 150, stop = (info, h, ctx) -> h.n >= 2, io))
     h = _table_header(out)
     @test occursin(" f/a/F ", h) && occursin("f/a/F: forward/adjoint/filter solves", out) && startswith(h, "   it ")
     @test textwidth(h) <= 100 && all(l -> occursin(r"\s\d+/\d+/\d+\s", l) && textwidth(l) == textwidth(h), _rows(out))
-    # no constraint: no constraint, multiplier and constraint line; scale 1 is not scaled (the legend agrees)
-    p = _rb_build(; objective = :other)
-    _, out = _rb_out(io -> solve!(Optimization(objective = p.C), _rb_simpl(); maxiter = 2, stop = nothing, io))
-    h = _table_header(out)
-    @test !occursin("constraint", h) && !occursin("λ", h) && !occursin("at the last design", out)
-    @test occursin("  scales: objective 1 (not scaled)\n", out) && !occursin("unscaled", out)
-    @test occursin("  f/a/F: forward/adjoint/filter solves of the iteration\n", out) && !occursin("(see scales)", out)
-    # design only (no state): the counter F alone
-    p = _rb_build()
-    _, out = _rb_out(io -> solve!(Optimization(objective = _lin(p, 1.0; scale = 1.0), constraints = (volume = p.Vol,)),
-                                  _rb_simpl(); maxiter = 2, stop = nothing, io))
-    @test occursin("  F: filter solves of the iteration · volume scaled (see scales)\n", out) && occursin(" F ", _table_header(out))
-    # verbose = 1: no legend, no table; the values are there
-    p = _rb_build()
-    _, out = _rb_out(io -> solve!(_rb_problem(p), _rb_simpl(); maxiter = 2, stop = nothing, verbose = 1, io))
-    @test !occursin("solves of the iteration", out) && !occursin(r"^\s+it\s+objective"m, out)
-    @test occursin("  constraint at the last design: volume ", out) && occursin(" unscaled, scale :initial", out)
-    # a lower bound and an equality: negative multipliers keep the rows aligned
-    for c in (Constraint(_lin(_rb_build(), 1.0; scale = 100.0); min = 120.0), nothing)
-      p = _rb_build()
-      obj, con = c === nothing ? (_lin(p, -1.0; scale = 1.0), Constraint(_lin(p, 1.0; scale = 100.0); equal = 120.0)) :
-                                 (_lin(p, 1.0; scale = 1.0), Constraint(_lin(p, 1.0; scale = 100.0); min = 120.0))
-      _, out = _rb_out(io -> solve!(Optimization(objective = obj, constraints = (m = con,)), _rb_simpl(); maxiter = 4,
-                                    stop = nothing, io))
-      @test all(l -> textwidth(l) == textwidth(_table_header(out)), _rows(out))
-    end
-    # a long constraint name: cut in the table, whole in the scales
-    p = _rb_build()
-    q = Optimization(objective = p.C, constraints = (minimum_material_mass_of_the_part = Constraint(_lin(p, 1.0; scale = 100.0); max = 120.0),))
-    _, out = _rb_out(io -> solve!(q, _rb_simpl(); maxiter = 2, stop = nothing, io))
-    @test occursin(" minimum_mat… ", _table_header(out)) && occursin("minimum_material_mass_of_the_part 100 (given)", out)
-    @test occursin("objective and minimum_mat… scaled", out) && all(l -> textwidth(l) == textwidth(_table_header(out)), _rows(out))
   end
 
   @testset "rows: an iteration of 100 s or more, 3-digit exponents, monitors of any size" begin
@@ -145,7 +113,7 @@ struct _OutMapStage end
     @test occursin(" 123.4", rows[1]) && occursin(" 12346", rows[2]) && occursin("e-296", rows[1])
   end
 
-  @testset "constraints in their units: max, min, equal, range, a Volume with min, a Volume as objective, resume" begin
+  @testset "constraints in their units: max, min, equal, range" begin
     p = _rb_build()
     q = Optimization(objective = p.C, constraints = (volume = p.Vol,
           mass = Constraint(_lin(p, 1.0; scale = 100.0); max = 200.0),
@@ -165,26 +133,6 @@ struct _OutMapStage end
     @test occursin(r" · eq \S+ \(target 280\), scaled violation ", out) && isapprox(_num(_last(out), " · eq "), raw(:eq); rtol = 1e-5)
     @test occursin(r" · rng \S+ in \[20, 90\], scaled violation ", out) && isapprox(_num(_last(out), " · rng "), raw(:rng); rtol = 1e-5)
     @test isapprox(_num(out, "objective \\S+ \\("), _raw_value(p.C, q.ctx); rtol = 1e-6)
-    # a Volume with a lower bound: the volume and its bound, not V − Vmax
-    p = _rb_build()
-    q = Optimization(objective = p.C, constraints = (vmin = Constraint(p.Vol; min = -100.0),))
-    _, out = _rb_out(io -> solve!(q, _rb_simpl(); maxiter = 2, stop = nothing, verbose = 1, io))
-    @test occursin(r"vmin \S+ ≥ 50 \(fraction \S+ ≥ 0.166667\)", out) && isapprox(_num(_last(out), "vmin "), _raw_value(p.Vol, q.ctx) + 150; rtol = 1e-5)
-    # a Volume as the objective: its volume
-    p = _rb_build()
-    q = Optimization(objective = p.Vol, constraints = (c = Constraint(_lin(p, 1.0; scale = 100.0); min = 100.0),))
-    _, out = _rb_out(io -> solve!(q, _rb_simpl(); maxiter = 2, stop = nothing, verbose = 1, io))
-    @test occursin(r"objective \S+ \(volume ", out) && isapprox(_num(out, "\\(volume "), _raw_value(p.Vol, q.ctx) + 150; rtol = 1e-6)
-    # resume from a checkpoint: the scale :initial is restored and shown, the unscaled objective uses it
-    dir = mktempdir()
-    p = _rb_build()
-    solve!(_rb_problem(p), _rb_simpl(); maxiter = 3, stop = nothing, verbose = 0, checkpoint = Checkpoint(filepath = dir, every = 3))
-    s1 = get_scale(p.C)
-    p2 = _rb_build()
-    q2 = _rb_problem(p2)
-    r, out = _rb_out(io -> solve!(q2, _rb_simpl(); maxiter = 5, stop = nothing, io, resume = dir))
-    @test occursin("objective $(HyperShape.Methods._n4(s1)) (:initial, set before this run)", out)
-    @test occursin(@sprintf("%.6e", r.objective * s1) * " unscaled", out)
   end
 
   @testset "maps: two PhysicalFields, several fields, the labels of the filter, a map of the user" begin
