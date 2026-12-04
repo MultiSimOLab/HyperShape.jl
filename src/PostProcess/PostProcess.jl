@@ -5,118 +5,56 @@ Post-processing of an optimisation, one call per design iteration (the pattern o
 
 - [`OptPostProcessor`](@ref): calls the user's `driver(post, ctx)` every `every` iterations, keeps the `.pvd`
   collection (the iteration is the time) and writes the history of the run to `history.csv`.
-- [`write_step`](@ref): writes the fields of the current iteration with a [`FieldWriter`](@ref) (VTU or VTKHDF, the
+- [`write_step`](@ref): writes the fields of the current iteration with HyperFEM's `FieldWriter` (VTU or VTKHDF, the
   mesh once, values from the degrees of freedom, optionally without blocking the loop).
-- [`FieldWriter`](@ref), [`write_fields`](@ref): the writer, usable on its own (also outside an optimisation).
-- [`extend_field`](@ref): a field defined on the design zone, on a larger triangulation, with a fixed value outside.
+- [`extend_field`](@ref): a field defined on the design zone, on a larger triangulation, with a fixed value outside
+  (written by HyperFEM's `FieldWriter` from its degrees of freedom, through HyperFEM's extension point for fields).
 """
 module PostProcess
 
 using Gridap
-using Gridap.ReferenceFEs: num_dims, is_n_cube, num_vertices, get_vertex_coordinates, get_polytope
-using Gridap.Geometry: get_background_model, get_glue, num_cell_dims, num_point_dims, get_grid, get_reffes,
-                       get_node_coordinates, get_cell_node_ids
-using Gridap.Arrays: array_cache, getindex!
-using Gridap.FESpaces: get_fe_dof_basis, get_cell_dof_ids, get_dirichlet_dof_values, get_fe_space
+using Gridap.Geometry: get_background_model, get_glue, num_cell_dims
 using Gridap.CellData: CellField, get_triangulation, change_domain, ReferenceDomain, Operation, get_data
 import Gridap.CellData: DomainStyle
-using Gridap.TensorValues: MultiValue, num_indep_components, VectorValue
-using WriteVTK: WriteVTK
-import HyperFEM: get_pvd
+using Gridap.TensorValues: MultiValue, num_indep_components
+using HyperFEM: HyperFEM, FieldWriter, write_fields
+import HyperFEM: get_pvd, write_step
 using ..Operators: OptContext
 
-export OptPostProcessor, write_step, extend_field, get_pvd, FieldWriter, write_fields
+# HyperFEM's collection (.pvd) and extension point for fields (FieldNode, plan_field, field_key, node_values!,
+# field_cells: public names of this module)
+const CM = HyperFEM.ComputationalModels
+
+export OptPostProcessor, write_step, extend_field, get_pvd
 
 # ---------------------------------------------------------------------------------------------------------------
-# Collection
+# Collection of a resumed run
 
-"""
-    PVDCollection(path)
-
-ParaView collection (`.pvd`) written again, under a temporary name and then renamed, after every entry, so it can be
-opened while the optimisation runs and stays valid if it is interrupted. `c[t] = file` adds a file written by any
-means (paths are stored relative to the folder of the collection); `c[t] = vtk` saves a WriteVTK file (what
-`createvtk` returns) and adds it (with a parallel file, only the `.pvtu`). Several entries at the same time are
-written as parts of that time.
-"""
-mutable struct PVDCollection
-  path::String
-  times::Vector{Float64}
-  files::Vector{String}
-  parts::Vector{Int}
-  lock::ReentrantLock             # entries also come from the tasks of asynchronous writers
-end
-
-PVDCollection(path::AbstractString) = PVDCollection(String(path), Float64[], String[], Int[], ReentrantLock())
-
-Base.length(c::PVDCollection) = length(c.times)
-
-function Base.setindex!(c::PVDCollection, file::AbstractString, t::Real)
-  lock(() -> _add!(c, file, t), c.lock)
-  c
-end
-
-function _add!(c::PVDCollection, file, t)
-  tf = Float64(t)
-  rel = relpath(abspath(file), dirname(abspath(c.path)))
-  any(i -> c.times[i] == tf && c.files[i] == rel, eachindex(c.times)) &&
-    throw(ArgumentError("the collection already has $rel at time $(_fmt(tf)): give each file of an iteration its own name"))
-  push!(c.parts, count(==(tf), c.times))
-  push!(c.times, tf)
-  push!(c.files, rel)
-  _save(c)
-  c
-end
-
-function Base.setindex!(c::PVDCollection, vtk, t::Real)
-  files = WriteVTK.vtk_save(vtk)
-  files isa AbstractString && (files = [files])
-  par = filter(f -> endswith(f, ".pvtu"), files)
-  for f in (isempty(par) ? files : par)
-    c[t] = f
+# the entries (time, file relative to the folder of the collection) of an existing `.pvd` up to time `upto`
+function _pvd_entries(path::AbstractString; upto::Real)
+  es = Tuple{Float64,String}[]
+  isfile(path) || return es
+  for l in eachline(path)
+    mt, mf = match(r"timestep=\"([^\"]+)\"", l), match(r"file=\"([^\"]+)\"", l)
+    (mt === nothing || mf === nothing) && continue
+    t = parse(Float64, mt[1])
+    t <= upto && push!(es, (t, _unescape(mf[1])))
   end
-  c
+  unique!(es)                      # a repeated line (an edited file) is kept once
 end
 
-_fmt(t::Float64) = isinteger(t) ? string(Int(t)) : string(t)
-
-const _XML = ("&" => "&amp;", "<" => "&lt;", ">" => "&gt;", "\"" => "&quot;")
-_escape(f) = replace(f, _XML...)
 _unescape(f) = replace(f, "&lt;" => "<", "&gt;" => ">", "&quot;" => "\"", "&amp;" => "&")
 
-function _save(c::PVDCollection)
-  tmp = c.path * ".tmp"
-  open(tmp, "w") do io
-    println(io, "<?xml version=\"1.0\" encoding=\"utf-8\"?>")
-    println(io, "<VTKFile type=\"Collection\" version=\"1.0\" byte_order=\"LittleEndian\">")
-    println(io, "  <Collection>")
-    for (t, p, f) in zip(c.times, c.parts, c.files)
-      println(io, "    <DataSet timestep=\"", _fmt(t), "\" part=\"", p, "\" file=\"", _escape(f), "\"/>")
-    end
-    println(io, "  </Collection>")
-    println(io, "</VTKFile>")
+# HyperFEM's collection at `path` with the entries of the existing file up to `upto` (a resumed run): they are added
+# again (the file is written again with the first one; removed when none is kept)
+function _resume_collection(path::AbstractString; upto::Real)
+  es = _pvd_entries(path; upto)
+  c = CM.PVDCollection(path)
+  isempty(es) && isfile(path) && rm(path)
+  for (t, f) in es
+    c[t] = joinpath(dirname(path), f)
   end
-  mv(tmp, c.path; force = true)
-  c
-end
-
-# the entries of an existing collection up to time `upto` (a resumed run); written again at once
-function _load(path::AbstractString; upto::Real)
-  c = PVDCollection(path)
-  if isfile(path)
-    for l in eachline(path)
-      mt, mf = match(r"timestep=\"([^\"]+)\"", l), match(r"file=\"([^\"]+)\"", l)
-      (mt === nothing || mf === nothing) && continue
-      t = parse(Float64, mt[1])
-      t <= upto || continue
-      mp = match(r"part=\"(\d+)\"", l)
-      push!(c.times, t)
-      push!(c.parts, mp === nothing ? count(==(t), c.times) - 1 : parse(Int, mp[1]))
-      push!(c.files, _unescape(mf[1]))
-    end
-    _save(c)
-  end
-  c
+  c, es
 end
 
 # the result of extend_field: a CellField on Ω that remembers the field and the value outside (for the FieldWriter)
@@ -129,14 +67,51 @@ Gridap.CellData.get_data(e::ExtendedField) = get_data(e.cf)
 Gridap.CellData.get_triangulation(e::ExtendedField) = get_triangulation(e.cf)
 DomainStyle(::Type{<:ExtendedField{F,O,C}}) where {F,O,C} = DomainStyle(C)
 
-include("FieldWriters.jl")
+# extend_field in HyperFEM's FieldWriter: the plan of the field on its own triangulation, a fixed value elsewhere
+struct _ExtNode{N,T} <: CM.FieldNode{T}
+  child::N
+  inside::Vector{Bool}             # per point or cell of the writer mesh
+  outside::T
+  loc::Symbol
+  buf::Vector{T}
+end
+
+CM.field_key(e::ExtendedField) =
+  hash(CM.field_key(e.f), hash(e.outside, hash(objectid(get_triangulation(e)), hash(:ext))))
+
+function CM.plan_field(w, e::ExtendedField, allow_outside = false)
+  child = CM.plan_field(w, e.f, true)
+  cn = w.mesh.cn                   # writer point of each vertex of each cell
+  nc = size(cn, 2)
+  c2f = CM.field_cells(w, get_triangulation(e.f))
+  cin = c2f === nothing ? trues(nc) : c2f .> 0
+  inside = if child.loc === :cell
+    collect(cin)
+  else
+    v = fill(false, Int(maximum(cn)))
+    for c in 1:nc
+      cin[c] && (v[view(cn, :, c)] .= true)  # points of the interface take the inside value
+    end
+    v
+  end
+  T = eltype(child)
+  _ExtNode{typeof(child),T}(child, inside, _outside(zero(T), e.outside), child.loc, Vector{T}(undef, length(inside)))
+end
+
+function CM.node_values!(n::_ExtNode)
+  v = CM.node_values!(n.child)
+  @inbounds for i in eachindex(v)
+    n.buf[i] = n.inside[i] ? v[i] : n.outside
+  end
+  n.buf
+end
 
 # ---------------------------------------------------------------------------------------------------------------
 # OptPostProcessor
 
 """
     OptPostProcessor(driver; every, filepath = nothing, initial = true, history = true, name = "optimization",
-                     format = :vtu, precision = Float64, compress = false, async = Threads.nthreads() > 1,
+                     format = :vtu, precision = Float64, compress = false, async = false,
                      maxpending = 2)
     OptPostProcessor(; every, filepath = nothing, …)
 
@@ -164,7 +139,7 @@ driver writes what it wants (or nothing: a callback). Each `solve!` starts a new
 in the folder are left there, outside it); a resumed run keeps the entries up to the iteration of the checkpoint.
 The collection file is created with its first entry (none with `format = :vtkhdf`).
 
-`format`, `precision`, `compress`, `async` and `maxpending` are the options of the [`FieldWriter`](@ref)s that
+`format`, `precision`, `compress`, `async` and `maxpending` are the options of the `FieldWriter`s (HyperFEM) that
 [`write_step`](@ref) builds (with `async`, the collection lags behind the loop by the queued steps): `format = :vtkhdf` (one file per triangulation and name with every iteration; needs `using HDF5`) suits large
 3D runs, `:vtu` (default) any ParaView. The writers are closed (their pending writes finished) when `solve!` returns,
 fails or is interrupted. An error of a write during the run stops it (it is thrown by the next `write_step`); one that
@@ -176,7 +151,7 @@ The second form has no driver: it takes the `output` returned by the `physics_se
 `Optimization(model; design_setup, physics_setup)` (a function `(post, ctx) -> …`, built again with the problem when
 `solve!` rebuilds it; the writers are closed at each rebuild).
 
-The driver can write with [`write_step`](@ref) (HyperShape's fast writer), add any file it writes itself (`get_pvd(post)[ctx.iteration]
+The driver can write with [`write_step`](@ref) (HyperFEM's fast writer), add any file it writes itself (`get_pvd(post)[ctx.iteration]
 = "file.vtu"`) or write nothing to the collection. Fields: `post.filepath`, `post.every`, `post.iteration` (of the
 current call) and `post.problem` (the `Optimization` being solved, set by `solve!`; it can be built before or after
 the post-processor).
@@ -197,7 +172,7 @@ mutable struct OptPostProcessor{F}
   name::String
   problem::Any
   iteration::Int
-  pvd::Union{Nothing,PVDCollection}
+  pvd::Any                        # HyperFEM's collection (nothing without filepath, before solve!)
   last::Int                       # last iteration post-processed in the current solve! (-1: none)
   format::Symbol
   precision::Type
@@ -210,16 +185,16 @@ end
 
 function OptPostProcessor(driver; every::Integer, filepath = nothing, initial::Bool = true, history::Bool = true,
                           name::AbstractString = "optimization", format::Symbol = :vtu, precision::Type = Float64,
-                          compress::Bool = false, async::Bool = Threads.nthreads() > 1, maxpending::Integer = 2)
+                          compress::Bool = false, async::Bool = false, maxpending::Integer = 2)
   every >= 1 || throw(ArgumentError("OptPostProcessor: every must be at least 1"))
   filepath === nothing || filepath isa AbstractString || throw(ArgumentError("OptPostProcessor: filepath must be a folder name or nothing"))
   _check_name(name, "OptPostProcessor")
   hasmethod(driver, Tuple{OptPostProcessor{typeof(driver)},OptContext}) ||
     throw(ArgumentError("OptPostProcessor: the driver must take two arguments, driver(post, ctx)"))
-  format in FORMATS || throw(ArgumentError("OptPostProcessor: format must be one of $(join(FORMATS, ", "))"))
+  format in (:vtu, :vtkhdf) || throw(ArgumentError("OptPostProcessor: format must be :vtu or :vtkhdf"))
   precision in (Float32, Float64) || throw(ArgumentError("OptPostProcessor: precision must be Float32 or Float64"))
   maxpending >= 1 || throw(ArgumentError("OptPostProcessor: maxpending must be at least 1"))
-  format === :vtkhdf && !_hdf5_loaded() && throw(ArgumentError("OptPostProcessor: format = :vtkhdf needs `using HDF5` in the script"))
+  format === :vtkhdf && Base.get_extension(HyperFEM, :HyperFEMHDF5Ext) === nothing && throw(ArgumentError("OptPostProcessor: format = :vtkhdf needs `using HDF5` in the script"))
   # absolute: a change of directory during the run does not move the output
   OptPostProcessor(driver, Int(every), filepath === nothing ? nothing : abspath(filepath), initial, history, String(name),
                    nothing, -1, nothing, -1, format, precision, compress, async, Int(maxpending), Dict{String,Any}(), nothing)
@@ -254,7 +229,7 @@ end
     write_step(post::OptPostProcessor, w::FieldWriter, fields::Pair...)
 
 Writes `fields` (`"name" => CellField`) of the current iteration on the triangulation `Ω`, with the
-[`FieldWriter`](@ref) of `name` (built at the first call with the `format`, `precision`, `compress`, `async` and
+`FieldWriter` (HyperFEM) of `name` (built at the first call with the `format`, `precision`, `compress`, `async` and
 `maxpending` of the post-processor): `post.filepath/<name>_<iteration>.vtu` added to the collection once written, or
 `post.filepath/<name>.vtkhdf`. A `name` belongs to one triangulation: several calls in one iteration (other fields,
 other triangulations) need different names. The second form writes
@@ -269,7 +244,7 @@ function write_step(p::OptPostProcessor, Ω::Triangulation, fields::Pair...; nam
   w = get!(p.writers, String(name)) do
     FieldWriter(Ω, joinpath(p.filepath, name); format = p.format, precision = p.precision, compress = p.compress,
                 async = p.async, maxpending = p.maxpending, collection = p.format === :vtu ? get_pvd(p) : nothing,
-                resume_upto = p.resume_upto)
+                resume_upto = p.format === :vtkhdf ? p.resume_upto : nothing)
   end
   w.Ω === Ω || throw(ArgumentError("write_step: name \"$name\" is already written on another triangulation; give each triangulation its own name"))
   write_fields(w, p.iteration, fields...; index = p.iteration)
@@ -289,11 +264,11 @@ function _post_start!(p::OptPostProcessor, problem, k0::Integer, resumed::Bool)
     mkpath(p.filepath)
     path = joinpath(p.filepath, p.name * ".pvd")
     if resumed
-      p.pvd = _load(path; upto = k0)
-      any(==(Float64(k0)), p.pvd.times) && (p.last = k0)     # the starting design is already written
+      p.pvd, kept = _resume_collection(path; upto = k0)
+      any(e -> e[1] == k0, kept) && (p.last = k0)  # the starting design is already written
     else
       isfile(path) && rm(path)                   # created again with the first entry of this run
-      p.pvd = PVDCollection(path)
+      p.pvd = CM.PVDCollection(path)
     end
   end
   p
@@ -341,7 +316,8 @@ _outside(v, o) = convert(typeof(v), o)
 # a scalar outside a vector or tensor field: the value of every independent component
 _outside(v::MultiValue, o::Real) = typeof(v)(ntuple(_ -> convert(eltype(v), o), Val(num_indep_components(typeof(v)))))
 
-# cell of Ω → cell of Ωd (0 outside Ωd)
+# cell of Ω → cell of Ωd (0 outside Ωd). HyperFEM's field_cells does the same for a writer; extend_field needs it
+# without one (to build the CellField)
 function _cell_map(Ωd, Ω)
   get_background_model(Ωd) === get_background_model(Ω) ||
     throw(ArgumentError("extend_field: the field and Ω are not on the same background model"))
