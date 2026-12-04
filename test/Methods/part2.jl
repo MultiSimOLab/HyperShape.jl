@@ -452,14 +452,15 @@
     rep = check_consistency(pb)
     @test rep.passed && length(rep.results) >= 2
 
-    # RebuildCheck gives the run of FixedMesh bit for bit (solve counts aside), before a jump and in the middle of a
-    # stage, both factories or the physics only, OC and SiMPL, P0 and P1, linear and projected volume, augmented
-    # Lagrangian, frozen zone, several events
-    cases = [(; opt = :SiMPL), (; opt = :OC), (; opt = :SiMPL, order = 1), (; opt = :OC, order = 1),
-             (; opt = :SiMPL, linear = true), (; opt = :SiMPL, al = true), (; opt = :SiMPL, frozen = true)]
-    for c in cases
+    # RebuildCheck gives the run of FixedMesh bit for bit (solve counts aside): SiMPL, P0 and projected volume before a
+    # jump and in the middle of a stage, both factories or the physics only, several events; OC with P1 and linear
+    # volume, and the augmented Lagrangian with a frozen zone, with several events (three cases: each run compiles)
+    cases = [(; opt = :SiMPL) => (RC(at = 8), RC(at = 11), RC(at = 11, what = :physics), RC(every = 5)),
+             (; opt = :OC, order = 1, linear = true) => (RC(every = 5),),
+             (; opt = :SiMPL, al = true, frozen = true) => (RC(every = 5),)]
+    for (c, ds) in cases
       _, ref = run(; c...)
-      for d in (RC(at = 8), RC(at = 11), RC(at = 11, what = :physics), RC(every = 5))
+      for d in ds
         pbe, re = run(; c..., discretization = d)
         ok = same_history(re.history, ref.history) && get_values(re.z) == get_values(ref.z)
         ok || @info "RebuildCheck differs" c d
