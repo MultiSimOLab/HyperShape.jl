@@ -209,7 +209,8 @@ and a right-hand side supplied by HyperShape.
   Default for a `StaticLinearModel`: `solve!(m, b; Assembly = stale)` ([`default_solve`](@ref)); mandatory for any
   other model.
 
-The matrix must be the one the model assembled at construction (no dependency has changed yet). The returned vector
+The model assembles its matrix at its first solve, whatever `stale` (HyperFEM assembles a `StaticLinearModel` then, not
+at construction), and again only when `stale` asks for it. The returned vector
 is copied, so it may be a buffer of the model. [`invalidate!`](@ref) makes the next solve stale whatever the
 dependencies (the consistency checks use it).
 """
