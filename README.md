@@ -94,8 +94,8 @@ result = run_mbb()
 
 ## Installation
 
-HyperShape is registered in the General registry; it uses the registered HyperFEM (0.3) and HyperFEMKernels (0.2.5
-or later):
+HyperShape is registered in the General registry; it uses the registered HyperFEM (0.4.2 or later) and HyperFEMKernels
+(0.3.1 or later):
 
 ```julia
 pkg> add HyperShape

@@ -148,7 +148,7 @@ struct _OutMapStage end
     flt = HelmholtzFilter(p.dΩ; rmin = 2.5)
     _, _, θ1 = single_field_design(:ρ, Vρ; bounds = (0.0, 1.0), init = 0.5, map = flt)
     @test lab(θ1) == "θ.ρ = HelmholtzFilter(rmin = 2.5, LUSolver (default)) ∘ x.ρ"
-    @test occursin("LU", string(nameof(typeof(flt.op.model.caches.ns))))
+    @test occursin("LU", string(nameof(typeof(flt.op.model.caches.ss))))   # the model factorises at its first solve
     us = (m, b, ctx, stale) -> solve!(m, b; Assembly = stale)
     _, _, θ2 = single_field_design(:ρ, Vρ; bounds = (0.0, 1.0), init = 0.5,
                                    map = HelmholtzFilter(p.dΩ; rmin = 2.5, solve = us) ∘ CellMean(p.dΩ))
