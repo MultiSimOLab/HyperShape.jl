@@ -41,6 +41,14 @@ the oracle, which the step does not use).
 derivative changes sign (a mechanism, an augmented Lagrangian) the fixed point of OC need not be a stationary point:
 the first step measures the share of the derivative it drops (its positive part over the entries above the lower
 bound) and `solve!` reports it when it exceeds 5 % (use SiMPL then).
+
+**Limits.** OC is a heuristic for objectives whose derivative keeps one sign (compliance); two cases of the benchmarks
+end far from `SiMPL`, both reported as converged. In a compliant mechanism the first steps empty the region where the
+derivative is positive (around the input port of a force inverter) and the material does not come back (the
+derivative of SIMP vanishes at `ρ = 0`): with `OC(adapt = nothing, move = 0.1, damping = 0.3)` the inverter of
+`validation/inverter.jl` does not invert (95 % below SiMPL; 6 % below with `move = 0.05`). With many local minima
+(heat conduction from a volume to a point, `validation/heat_vtp.jl`) OC ends 41 % above SiMPL whatever the move
+limit. Use `SiMPL` for these problems.
 """
 mutable struct OC <: Optimizer
   move::Float64

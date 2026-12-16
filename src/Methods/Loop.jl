@@ -170,6 +170,10 @@ grey_measure(::Optimizer, state) = NaN
 # or a vector of (message, color); a step may change its own state here (ReactionDiffusion with DoubleWell settles)
 iteration_events!(::Optimizer, state, k, maxiter, met, f) = nothing
 
+# a note of the step when the run ends at maxiter with a stop criterion: nothing or (reason, message), the reason for
+# `OptResult.reason` and the message for a warning after the others (ReactionDiffusion: `:limit_cycle`)
+maxiter_note(::Optimizer, state) = nothing
+
 # events of the step once its state is set up (after init and, for a resumed run, its memory restored): nothing or a
 # vector of (message, color) (ReactionDiffusion with DoubleWell gives its substeps and Δt, which need the matrices);
 # `first` is false at the segments after a rebuild of the discretisation, where the loop prints only the messages that
@@ -517,7 +521,9 @@ Base.showerror(io::IO, e::OptimizationFailure) = print(io, "OptimizationFailure:
 
 Result of [`solve!`](@ref): `status` (`:converged`, `:maxiter` or `:stalled`, the last when the optimiser found no
 acceptable step in the last continuation stage; in an earlier stage this ends the stage), `reason` (the criterion
-met: the name of its keyword in [`StopCriteria`](@ref), `:custom` for a stop function, or `nothing`), `iterations`, `objective` (scaled, at the final
+met: the name of its keyword in [`StopCriteria`](@ref), `:custom` for a stop function, or `nothing`; with `status =
+:maxiter`, `:limit_cycle` when a [`ReactionDiffusion`](@ref) run ended going back and forth between two or three
+designs, otherwise `nothing`), `iterations`, `objective` (scaled, at the final
 design), `z` (the [`OptVariables`](@ref) of the problem, at the final design, with the fields and the forward state in
 sync with it: `get_values(result.z)`), `history` ([`OptHistory`](@ref)), `time` (seconds of the call), `state` (the
 state of the optimiser, for advanced use) and `start_scaling` (the factor `t` by which an infeasible starting design
@@ -1046,7 +1052,9 @@ exactly zero (not with `ReactionDiffusion`, where a zero sensitivity is diffusio
 last window while the design did, every design variable is at one bound, or `OC` dropped more than 5 % of the
 derivative at its first step; `status` and `reason` are unchanged and nothing is added to the result, so with
 `verbose = 0` these reasons are not shown: in a batch, compare `result.objective` with `result.history.objective[1]`
-and look for `get_values(result.z)` at a bound. A continuation that `maxiter` cuts before its last stage is announced
+and look for `get_values(result.z)` at a bound. A [`ReactionDiffusion`](@ref) run that ends at `maxiter` in a limit
+cycle (the design comes back every two or three iterations: the step is too long for the problem) says so with a
+smaller `Δt` to try, and its `reason` is `:limit_cycle`. A continuation that `maxiter` cuts before its last stage is announced
 in the banner and at the end. A second `solve!` on the same problem (without `resume`) says what it inherits from the
 previous run (the design, scales fixed by `:initial`, continued values left at the last stage). A checkpoint keeps a
 fingerprint of the problem (the method and the parameters of its step and of its augmented Lagrangian, the metric, the
@@ -1389,6 +1397,8 @@ function _segment!(problem, method, opt, resume, isfirst, run, hist, ctx, cont_b
     return _save_state!(nothing, problem, method, opt, state, zk, hist, run, cont_names, oracle)
   end
 
+  note = status === :maxiter && stop !== nothing ? maxiter_note(opt, state) : nothing
+  note === nothing || (reason = note[1])
   f_final = _sync!(oracle)                     # fields and forward state at the final design
   why = _suspicions(problem, method, opt, state, hist, run, zk, oracle, stop, schedule, pr)
   hint = !all(startswith("OC "), why) && _verdict(problem) !== true      # a real pass of check_consistency: no advice
@@ -1418,6 +1428,7 @@ function _segment!(problem, method, opt, resume, isfirst, run, hist, ctx, cont_b
                      (stop.objective_atol === nothing ? "; for an objective that tends to zero give objective_atol)" :
                       ", objective_atol $(_g_or_e(stop.objective_atol)))"), :yellow)
   end
+  note === nothing || _print_event(pr, "⚠ " * note[2], :yellow)
   _print_summary(pr, _totals(ops, opt, state) .- run.cstart .+ run.acc, run.k - run.k0, run.events, summary_note(opt, state))
   final = _save_state!(checkpoint, problem, method, opt, state, zk, hist, run, cont_names, oracle)
   if post !== nothing && post.last != run.k && isfinite(f_final)

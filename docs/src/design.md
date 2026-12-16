@@ -506,7 +506,10 @@ The whole script is `examples/cantilever_rd.jl`. The same method evolves a densi
   `StopCriteria(rate_tol = 0.1)` (`‖Δφ‖∞/Δt`), `change_tol` (`‖Δφ‖∞`) and `phase_tol` with `phase_window` (the lumped
   mass of the nodes where φ changes sign over `|D|`, only with an interface map).
 - **Defaults of the evolution:** `Δt = 0.2` and `max_step = 0.02` of `|D|` per iteration with an interface map,
-  `Δt = 0.4` and the target from the first iteration for a density (the banner says which). On the 2 × 1 cantilever
+  `Δt = 0.4` and the target from the first iteration for a density (the banner says which). They were calibrated on compliance: where the sensitivity concentrates in a
+  few places (the hinges of a mechanism, the branches of a heat conductor) they can be too long and the design goes
+  back and forth between two or three designs (a limit cycle) without stopping; `solve!` says so at `maxiter`, and
+  the cure is a smaller `Δt`, set by the user for the problem. On the 2 × 1 cantilever
   they reach a stable topology in a few tens of iterations (study of 24 runs on 120 × 60 and 240 × 120 meshes). The
   topology of reaction–diffusion depends on the path: with a smaller `Δt` the design passes through metastable
   plateaus (9–16 holes, the objective and the material steady for 20 iterations or more) and the diffusion keeps
